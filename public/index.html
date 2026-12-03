@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>بوابة الطالب</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <div class="login-box card">
+      <h1>بوابة الطالب</h1>
+      <p class="muted" style="margin-bottom:14px">أدخل رقمك الجامعي للمتابعة</p>
+      <div id="msg" class="msg"></div>
+      <input id="uni" type="text" placeholder="الرقم الجامعي" autocomplete="off">
+      <button id="btn" style="width:100%">دخول</button>
+    </div>
+  </div>
+  <script src="common.js"></script>
+  <script>
+    const btn = document.getElementById('btn');
+    const uni = document.getElementById('uni');
+    const msg = document.getElementById('msg');
+    async function login() {
+      try {
+        await api('POST', '/api/student/login', { uni_number: uni.value.trim() });
+        location.href = '/student.html';
+      } catch (e) { showMsg(msg, e.message); }
+    }
+    btn.onclick = login;
+    uni.addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+    // Already logged in? go straight to dashboard
+    api('GET', '/api/student/me').then(() => location.href = '/student.html').catch(() => {});
+  </script>
+</body>
+</html>

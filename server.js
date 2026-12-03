@@ -1,0 +1,360 @@
+require('dotenv').config();
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const path = require('path');
+const { query: q } = require('./db');
+const { verifyPassword, randomToken } = require('./auth');
+
+const app = express();
+app.use(express.json());
+app.use(cookieParser());
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders: (res, filePath) => {
+    if (/\.(html|js|css)$/.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+  },
+}));
+
+const COOKIE = 'session';
+
+async function getSession(req) {
+  const token = req.cookies[COOKIE];
+  if (!token) return null;
+  const rows = await q('SELECT * FROM sessions WHERE token = $1', [token]);
+  return rows[0] || null;
+}
+
+function requireTeacher(req, res, next) {
+  getSession(req).then(s => {
+    if (!s || s.role !== 'teacher') return res.status(401).json({ error: 'unauthorized' });
+    req.session = s;
+    next();
+  }).catch(next);
+}
+
+function requireStudent(req, res, next) {
+  getSession(req).then(s => {
+    if (!s || s.role !== 'student') return res.status(401).json({ error: 'unauthorized' });
+    req.session = s;
+    next();
+  }).catch(next);
+}
+
+async function setSession(res, role, refId) {
+  const token = randomToken();
+  await q('INSERT INTO sessions (token, role, ref_id) VALUES ($1,$2,$3)', [token, role, refId]);
+  res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'lax', maxAge: 30 * 24 * 3600 * 1000 });
+}
+
+// ---------- Auth ----------
+app.post('/api/teacher/login', async (req, res) => {
+  const { username, password } = req.body || {};
+  const rows = await q('SELECT * FROM teachers WHERE username = $1', [username]);
+  if (!rows[0] || !verifyPassword(password || '', rows[0].pass_hash)) {
+    return res.status(401).json({ error: 'بيانات الدخول غير صحيحة' });
+  }
+  await setSession(res, 'teacher', rows[0].id);
+  res.json({ ok: true });
+});
+
+app.post('/api/student/login', async (req, res) => {
+  const uni = String((req.body || {}).uni_number || '').trim();
+  const rows = await q('SELECT * FROM students WHERE uni_number = $1', [uni]);
+  if (!rows[0]) return res.status(401).json({ error: 'الرقم الجامعي غير موجود' });
+  await setSession(res, 'student', rows[0].id);
+  res.json({ ok: true, name: rows[0].full_name });
+});
+
+app.post('/api/logout', async (req, res) => {
+  const token = req.cookies[COOKIE];
+  if (token) await q('DELETE FROM sessions WHERE token = $1', [token]);
+  res.clearCookie(COOKIE);
+  res.json({ ok: true });
+});
+
+// ---------- Teacher: students ----------
+app.get('/api/teacher/students', requireTeacher, async (req, res) => {
+  const rows = await q('SELECT * FROM students ORDER BY full_name');
+  res.json(rows);
+});
+
+app.post('/api/teacher/students', requireTeacher, async (req, res) => {
+  const { full_name, uni_number } = req.body || {};
+  if (!full_name || !uni_number) return res.status(400).json({ error: 'الاسم والرقم الجامعي مطلوبان' });
+  try {
+    const rows = await q(
+      'INSERT INTO students (full_name, uni_number) VALUES ($1,$2) RETURNING *',
+      [full_name, uni_number]
+    );
+    res.json(rows[0]);
+  } catch (e) {
+    if ((e.code === '23505' || e.code === 'SQLITE_CONSTRAINT_UNIQUE')) return res.status(400).json({ error: 'هذا الرقم الجامعي مسجل مسبقاً' });
+    throw e;
+  }
+});
+
+app.put('/api/teacher/students/:id', requireTeacher, async (req, res) => {
+  const { full_name, uni_number } = req.body || {};
+  try {
+    const rows = await q(
+      'UPDATE students SET full_name=$1, uni_number=$2 WHERE id=$3 RETURNING *',
+      [full_name, uni_number, req.params.id]
+    );
+    res.json(rows[0]);
+  } catch (e) {
+    if ((e.code === '23505' || e.code === 'SQLITE_CONSTRAINT_UNIQUE')) return res.status(400).json({ error: 'هذا الرقم الجامعي مسجل مسبقاً' });
+    throw e;
+  }
+});
+
+app.delete('/api/teacher/students/:id', requireTeacher, async (req, res) => {
+  await q('DELETE FROM students WHERE id=$1', [req.params.id]);
+  res.json({ ok: true });
+});
+
+// ---------- Teacher: attendance ----------
+app.get('/api/teacher/attendance', requireTeacher, async (req, res) => {
+  const rows = await q(`
+    SELECT a.*, s.full_name, s.uni_number
+    FROM attendance a JOIN students s ON s.id = a.student_id
+    ORDER BY a.date DESC, s.full_name
+  `);
+  res.json(rows);
+});
+
+app.post('/api/teacher/attendance', requireTeacher, async (req, res) => {
+  const { student_id, date, status, note } = req.body || {};
+  if (!student_id || !date || !['present', 'absent'].includes(status)) {
+    return res.status(400).json({ error: 'بيانات غير صحيحة' });
+  }
+  const rows = await q(`
+    INSERT INTO attendance (student_id, date, status, note) VALUES ($1,$2,$3,$4)
+    ON CONFLICT (student_id, date)
+    DO UPDATE SET status=$3, note=$4
+    RETURNING *
+  `, [student_id, date, status, note || '']);
+  res.json(rows[0]);
+});
+
+app.delete('/api/teacher/attendance/:id', requireTeacher, async (req, res) => {
+  await q('DELETE FROM attendance WHERE id=$1', [req.params.id]);
+  res.json({ ok: true });
+});
+
+// ---------- Teacher: assessments & grades ----------
+app.get('/api/teacher/assessments', requireTeacher, async (req, res) => {
+  const [a, g] = await Promise.all([
+    q(`
+      SELECT a.*, COUNT(g.id) AS graded
+      FROM assessments a LEFT JOIN grades g ON g.assessment_id = a.id
+      GROUP BY a.id ORDER BY a.date DESC NULLS LAST, a.id DESC
+    `),
+    q(`
+      SELECT g.assessment_id, g.student_id, g.grade, g.comment
+      FROM grades g
+    `),
+  ]);
+  const byAssessment = {};
+  for (const row of g) {
+    (byAssessment[row.assessment_id] = byAssessment[row.assessment_id] || {})[row.student_id] = row;
+  }
+  res.json(a.map(x => ({ ...x, _grades: byAssessment[x.id] || {} })));
+});
+
+app.post('/api/teacher/assessments', requireTeacher, async (req, res) => {
+  const { title, category, max_grade, date } = req.body || {};
+  if (!title || !['quiz', 'final'].includes(category)) {
+    return res.status(400).json({ error: 'بيانات غير صحيحة' });
+  }
+  const rows = await q(
+    'INSERT INTO assessments (title, category, max_grade, date) VALUES ($1,$2,$3,$4) RETURNING *',
+    [title, category, max_grade || 100, date || null]
+  );
+  res.json(rows[0]);
+});
+
+app.delete('/api/teacher/assessments/:id', requireTeacher, async (req, res) => {
+  await q('DELETE FROM assessments WHERE id=$1', [req.params.id]);
+  res.json({ ok: true });
+});
+
+app.post('/api/teacher/grades', requireTeacher, async (req, res) => {
+  const { assessment_id, student_id, grade, comment } = req.body || {};
+  if (!assessment_id || !student_id) return res.status(400).json({ error: 'بيانات غير صحيحة' });
+  const g = grade === '' || grade === null || grade === undefined ? null : Number(grade);
+  const rows = await q(`
+    INSERT INTO grades (assessment_id, student_id, grade, comment) VALUES ($1,$2,$3,$4)
+    ON CONFLICT (assessment_id, student_id)
+    DO UPDATE SET grade=$3, comment=$4
+    RETURNING *
+  `, [assessment_id, student_id, g, comment || '']);
+  res.json(rows[0]);
+});
+
+// ---------- Evaluations (per-student entries) ----------
+async function getEvalSettings() {
+  const rows = await q('SELECT key, value FROM settings');
+  const s = {};
+  for (const r of rows) s[r.key] = r.value;
+  return {
+    threshold: Number(s.eval_threshold ?? 6),
+    max: Number(s.eval_max ?? 10),
+  };
+}
+
+app.post('/api/teacher/eval-settings', requireTeacher, async (req, res) => {
+  const { threshold, max } = req.body || {};
+  for (const [k, v] of [['eval_threshold', threshold], ['eval_max', max]]) {
+    if (v !== undefined && v !== '' && v !== null) {
+      await q('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2', [k, String(v)]);
+    }
+  }
+  res.json(await getEvalSettings());
+});
+
+app.post('/api/teacher/student-evals', requireTeacher, async (req, res) => {
+  const { student_id, grade, comment } = req.body || {};
+  if (!student_id) return res.status(400).json({ error: 'بيانات غير صحيحة' });
+  const g = grade === '' || grade === null || grade === undefined ? null : Number(grade);
+  const rows = await q(
+    'INSERT INTO student_evals (student_id, grade, comment) VALUES ($1,$2,$3) RETURNING *',
+    [student_id, g, comment || '']);
+  res.json(rows[0]);
+});
+
+app.delete('/api/teacher/student-evals/:id', requireTeacher, async (req, res) => {
+  await q('DELETE FROM student_evals WHERE id=$1', [req.params.id]);
+  res.json({ ok: true });
+});
+
+// ---------- Teacher: general comments ----------
+app.post('/api/teacher/comments', requireTeacher, async (req, res) => {
+  const { student_id, body } = req.body || {};
+  if (!student_id || !body) return res.status(400).json({ error: 'بيانات غير صحيحة' });
+  const rows = await q(
+    'INSERT INTO comments (student_id, body) VALUES ($1,$2) RETURNING *', [student_id, body]);
+  res.json(rows[0]);
+});
+
+app.delete('/api/teacher/comments/:id', requireTeacher, async (req, res) => {
+  await q('DELETE FROM comments WHERE id=$1', [req.params.id]);
+  res.json({ ok: true });
+});
+
+// ---------- Teacher: full report per student ----------
+app.get('/api/teacher/report/:studentId', requireTeacher, async (req, res) => {
+  const id = req.params.studentId;
+  const [att, grades, comments, student, evals, evalSettings, sn] = await Promise.all([
+    q('SELECT * FROM attendance WHERE student_id=$1 ORDER BY date DESC', [id]),
+    q(`
+      SELECT g.*, a.title, a.category, a.max_grade, a.date
+      FROM grades g JOIN assessments a ON a.id = g.assessment_id
+      WHERE g.student_id=$1 ORDER BY a.date DESC NULLS LAST
+    `, [id]),
+    q('SELECT * FROM comments WHERE student_id=$1 ORDER BY created_at DESC', [id]),
+    q('SELECT * FROM students WHERE id=$1', [id]),
+    q('SELECT * FROM student_evals WHERE student_id=$1 ORDER BY id DESC', [id]),
+    getEvalSettings(),
+    q('SELECT * FROM student_notes WHERE student_id=$1 ORDER BY id DESC', [id]),
+  ]);
+  res.json({
+    student: student[0],
+    attendance: att,
+    grades,
+    comments,
+    evals,
+    evalSettings,
+    studentNotes: sn,
+  });
+});
+
+// ---------- Student: own notes ----------
+app.post('/api/student/notes', requireStudent, async (req, res) => {
+  const body = String((req.body || {}).body || '').trim();
+  if (!body) return res.status(400).json({ error: 'اكتب ملاحظة أولاً' });
+  const rows = await q(
+    'INSERT INTO student_notes (student_id, body) VALUES ($1,$2) RETURNING *',
+    [req.session.ref_id, body]);
+  res.json(rows[0]);
+});
+
+app.delete('/api/student/notes/:id', requireStudent, async (req, res) => {
+  const rows = await q('SELECT * FROM student_notes WHERE id=$1 AND student_id=$2', [req.params.id, req.session.ref_id]);
+  if (!rows[0]) return res.status(404).json({ error: 'الملاحظة غير موجودة' });
+  if (rows[0].is_read) {
+    return res.status(403).json({ error: 'هذه الملاحظة تمت قراءتها — لا يمكن حذفها' });
+  }
+  const created = rows[0].created_at;
+  const t = created instanceof Date ? created : new Date(String(created).replace(' ', 'T') + 'Z');
+  const ageHours = (Date.now() - t.getTime()) / 3600000;
+  if (ageHours > 8) {
+    return res.status(403).json({ error: 'لا يمكن حذف الملاحظة بعد مرور 8 ساعات — تواصل مع الأستاذ' });
+  }
+  await q('DELETE FROM student_notes WHERE id=$1', [req.params.id]);
+  res.json({ ok: true });
+});
+
+// ---------- Teacher: view student notes ----------
+app.get('/api/teacher/notes', requireTeacher, async (req, res) => {
+  const rows = await q(`
+    SELECT n.*, s.full_name, s.uni_number
+    FROM student_notes n JOIN students s ON s.id = n.student_id
+    ORDER BY n.id DESC
+  `);
+  res.json(rows);
+});
+
+app.delete('/api/teacher/notes/:id', requireTeacher, async (req, res) => {
+  await q('DELETE FROM student_notes WHERE id=$1', [req.params.id]);
+  res.json({ ok: true });
+});
+
+app.post('/api/teacher/notes/:id/reply', requireTeacher, async (req, res) => {
+  const reply = String((req.body || {}).reply || '').trim();
+  if (!reply) return res.status(400).json({ error: 'اكتب الرد أولاً' });
+  const rows = await q(
+    'UPDATE student_notes SET teacher_reply=$1, is_read=1 WHERE id=$2 RETURNING *', [reply, req.params.id]);
+  res.json(rows[0]);
+});
+
+app.post('/api/teacher/notes/:id/read', requireTeacher, async (req, res) => {
+  await q('UPDATE student_notes SET is_read=1 WHERE id=$1', [req.params.id]);
+  res.json({ ok: true });
+});
+
+// ---------- Student: own data ----------
+app.get('/api/student/me', requireStudent, async (req, res) => {
+  const id = req.session.ref_id;
+  const [student, att, grades, comments, evals, evalSettings, notes] = await Promise.all([
+    q('SELECT * FROM students WHERE id=$1', [id]),
+    q('SELECT * FROM attendance WHERE student_id=$1 ORDER BY date DESC', [id]),
+    q(`
+      SELECT a.id AS assessment_id, a.title, a.category, a.max_grade, a.date,
+             g.grade, g.comment
+      FROM assessments a
+      LEFT JOIN grades g ON g.assessment_id = a.id AND g.student_id = $1
+      ORDER BY a.date DESC NULLS LAST
+    `, [id]),
+    q('SELECT * FROM comments WHERE student_id=$1 ORDER BY created_at DESC', [id]),
+    q('SELECT * FROM student_evals WHERE student_id=$1 ORDER BY id DESC', [id]),
+    getEvalSettings(),
+    q('SELECT * FROM student_notes WHERE student_id=$1 ORDER BY id DESC', [id]),
+  ]);
+  res.json({
+    student: student[0],
+    attendance: att,
+    grades,
+    comments,
+    evals,
+    evalSettings,
+    notes,
+  });
+});
+
+module.exports = app;
+
+if (require.main === module) {
+  const PORT = process.env.PORT || 3000;
+  app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+}

@@ -1,0 +1,10 @@
+{
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index.js" },
+    { "source": "/", "destination": "/public/index.html" },
+    { "source": "/student.html", "destination": "/public/student.html" },
+    { "source": "/teacher.html", "destination": "/public/teacher.html" },
+    { "source": "/style.css", "destination": "/public/style.css" },
+    { "source": "/common.js", "destination": "/public/common.js" }
+  ]
+}

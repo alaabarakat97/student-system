@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>صفحتي</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <h1 id="title">مرحباً</h1>
+      <button class="secondary" onclick="logout()">خروج</button>
+    </div>
+    <div id="content"></div>
+  </div>
+  <script src="common.js"></script>
+  <script>
+    const content = document.getElementById('content');
+    let myNotesData = [];
+
+    function fmtDate(d) {
+      if (!d) return '—';
+      return new Date(d).toLocaleDateString('ar', { year: 'numeric', month: 'long', day: 'numeric' });
+    }
+
+    function gradeCell(g) {
+      if (!g) return '<span class="muted">لم يُسجَّل بعد</span>';
+      if (g.grade === null) return '<span class="muted">لم يُسجَّل بعد</span>';
+      return `<b>${g.grade}</b> / ${g.max_grade}` + (g.comment ? `<div class="muted">${esc(g.comment)}</div>` : '');
+    }
+
+    async function load() {
+      let data;
+      try { data = await api('GET', '/api/student/me'); }
+      catch (e) { location.href = '/'; return; }
+
+      document.getElementById('title').textContent = `مرحباً ${data.student.full_name}`;
+      myNotesData = data.notes || [];
+
+      // Attendance stats
+      const att = data.attendance;
+      const present = att.filter(a => a.status === 'present').length;
+      const absent = att.filter(a => a.status === 'absent').length;
+
+      // Grades grouped
+      const groups = {};
+      for (const g of data.grades) {
+        (groups[g.category] = groups[g.category] || []).push(g);
+      }
+
+      content.innerHTML = `
+        <div class="card">
+          <h2>سجل الحضور</h2>
+          <span class="stat">الحضور: ${present}</span>
+          <span class="stat">الغياب: ${absent}</span>
+          <table style="margin-top:12px">
+            <tr><th>التاريخ</th><th>الحالة</th></tr>
+            ${att.length ? att.map(a => `
+              <tr>
+                <td>${fmtDate(a.date)}</td>
+                <td><span class="badge ${a.status}">${a.status === 'present' ? 'حاضر' : 'غائب'}</span></td>
+              </tr>`).join('')
+            : '<tr><td colspan="2" class="muted">لا يوجد سجل حضور بعد</td></tr>'}
+          </table>
+        </div>
+
+        ${CAT_ORDER.map(cat => groups[cat] ? `
+        <div class="card">
+          <h2>${CAT_LABEL[cat]}</h2>
+          <table>
+            <tr><th>العنوان</th><th>التاريخ</th><th>الدرجة</th></tr>
+            ${groups[cat].map(g => `
+              <tr>
+                <td>${esc(g.title)}</td>
+                <td>${fmtDate(g.date)}</td>
+                <td>${gradeCell(g)}</td>
+              </tr>`).join('')}
+          </table>
+        </div>` : '').join('')}
+
+        ${data.evals && data.evals.length ? (() => {
+          const st = data.evalSettings || { threshold: 6, max: 10 };
+          const latest = data.evals[0];
+          const hasGrade = latest.grade !== null && latest.grade !== undefined;
+          const passed = hasGrade && Number(latest.grade) >= st.threshold;
+          return `
+        <div class="card">
+          <h2>التقييم</h2>
+          <div style="border:1px solid ${hasGrade ? (passed ? '#16a34a' : '#dc2626') : '#eee'};border-radius:10px;padding:14px;background:${hasGrade ? (passed ? '#f0fdf4' : '#fef2f2') : '#fafafa'}">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+              <b>تقييمك</b>
+              ${hasGrade ? `<span style="font-size:1.4rem;font-weight:bold;color:${passed ? '#15803d' : '#b91c1c'}">${latest.grade} / ${st.max}</span>` : '<span class="muted">بدون علامة</span>'}
+            </div>
+            ${hasGrade ? `<div style="margin-top:8px;font-size:.85rem">${
+              Number(latest.grade) >= st.max ? 'أنت متميز 🌟'
+              : passed ? 'أحسنت 👏'
+              : ''
+            }</div>` : ''}
+            ${hasGrade && !passed ? '<div style="color:#b91c1c;margin-top:6px;font-weight:bold">في تقصير — لازم تقوي حالك أكثر</div>' : ''}
+          </div>
+        </div>`;
+        })() : ''}
+
+        <div class="card">
+          <h2>ملاحظات وتقييمات عامة</h2>
+          ${data.comments.length ? data.comments.map(c => `
+            <div style="padding:10px 0;border-bottom:1px solid #eee">
+              <div>${esc(c.body)}</div>
+              <div class="muted">${new Date(c.created_at).toLocaleDateString('ar')}</div>
+            </div>`).join('')
+          : '<p class="muted">لا توجد ملاحظات بعد</p>'}
+        </div>
+
+        <div class="card">
+          <h2>ملاحظاتي</h2>
+          <textarea id="myNote" rows="4" placeholder="اكتب ملاحظتك هنا..."></textarea>
+          <button onclick="addMyNote()" style="margin-top:4px">إضافة ملاحظة</button>
+          ${(data.notes || []).length ? `
+          <table>
+            <tr><th>الملاحظة</th><th>رد الأستاذ</th><th>الحالة</th><th></th></tr>
+            ${data.notes.map(n => `
+              <tr>
+                <td><div class="note-clamp" onclick="showMyNote(${n.id})">${esc(n.body)}</div><div class="muted">${new Date(n.created_at).toLocaleDateString('ar')}</div></td>
+                <td>${n.teacher_reply ? `<div class="note-clamp" onclick="showMyNote(${n.id})">${esc(n.teacher_reply)}</div>` : '<span class="muted">—</span>'}</td>
+                <td>${n.is_read ? '<span class="badge present">مقروءة</span>' : '<span class="badge quiz">قيد المراجعة</span>'}</td>
+                <td>${(!n.is_read && noteAgeHours(n) <= 8)
+                  ? `<button class="small danger" onclick="delMyNote(${n.id})">حذف</button>`
+                  : (!n.is_read ? '<span class="muted" style="font-size:.8rem">انتهت مهلة الحذف</span>' : '')}</td>
+              </tr>`).join('')}
+          </table>` : '<p class="muted">لا توجد ملاحظات بعد</p>'}
+        </div>
+      `;
+    }
+
+    function showMyNote(id) {
+      const n = myNotesData.find(x => x.id === id);
+      if (!n) return;
+      openPopup(`
+        <h2 style="margin-bottom:10px">ملاحظتي</h2>
+        <div class="note-cell" style="border:1px solid #eee;border-radius:8px;padding:12px;margin-bottom:10px">${esc(n.body)}</div>
+        <div class="muted" style="margin-bottom:10px">${new Date(n.created_at).toLocaleDateString('ar')}</div>
+        ${n.teacher_reply ? `
+          <h2 style="margin-bottom:10px">الرد</h2>
+          <div class="note-cell" style="border:1px solid #dbeafe;background:#eff6ff;border-radius:8px;padding:12px">${esc(n.teacher_reply)}</div>` : ''}
+      `);
+    }
+
+    function noteAgeHours(n) {
+      const t = new Date(String(n.created_at).replace(' ', 'T') + 'Z');
+      return (Date.now() - t.getTime()) / 3600000;
+    }
+
+    async function addMyNote() {
+      const body = document.getElementById('myNote').value.trim();
+      if (!body) return;
+      try {
+        await api('POST', '/api/student/notes', { body });
+        load();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function delMyNote(id) {
+      if (!confirm('حذف هذه الملاحظة؟')) return;
+      try {
+        await api('DELETE', '/api/student/notes/' + id);
+        load();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function logout() {
+      await api('POST', '/api/logout');
+      location.href = '/';
+    }
+
+    load();
+  </script>
+</body>
+</html>

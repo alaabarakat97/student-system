@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>لوحة المعلم</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <!-- Login -->
+    <div id="loginView" class="login-box card">
+      <h1>لوحة المعلم</h1>
+      <div id="loginMsg" class="msg"></div>
+      <input id="luser" placeholder="اسم المستخدم">
+      <input id="lpass" type="password" placeholder="كلمة المرور">
+      <button id="loginBtn" style="width:100%">دخول</button>
+    </div>
+
+    <!-- Students list -->
+    <div id="studentsView" style="display:none">
+      <div class="topbar">
+        <h1>الطلاب</h1>
+        <button class="secondary" onclick="logout()">خروج</button>
+      </div>
+      <div class="tabs">
+        <button data-v="list" class="active">الطلاب</button>
+        <button data-v="notes">ملاحظات الطلاب <span id="notesBadge" class="badge absent" style="display:none;margin-right:4px"></span></button>
+      </div>
+      <div id="viewList">
+        <div class="card">
+          <h2>إضافة طالب</h2>
+          <div class="row">
+            <input id="nsName" placeholder="الاسم الثلاثي">
+            <input id="nsNum" placeholder="الرقم الجامعي">
+            <button onclick="addStudent()">إضافة</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2 id="studentsCount">قائمة الطلاب</h2>
+          <table id="studentsTable"></table>
+        </div>
+      </div>
+      <div id="viewNotes" style="display:none">
+        <div class="card">
+          <h2>ملاحظات الطلاب</h2>
+          <div id="notesBody"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Student page -->
+    <div id="studentView" style="display:none">
+      <div class="topbar">
+        <div>
+          <button class="secondary" onclick="backToStudents()">→ رجوع للطلاب</button>
+          <h1 id="svName" style="display:inline;margin-right:12px"></h1>
+          <div class="muted" id="svNum"></div>
+        </div>
+        <button class="secondary" onclick="logout()">خروج</button>
+      </div>
+      <div class="tabs">
+        <button data-sub="att" class="active">الحضور</button>
+        <button data-sub="tests">الاختبارات</button>
+        <button data-sub="evals">التقييم</button>
+        <button data-sub="sn">ملاحظات الطالب</button>
+        <button data-sub="notes">ملاحظات المعلم</button>
+      </div>
+      <div id="msg" class="msg"></div>
+      <div id="subContent"></div>
+    </div>
+  </div>
+  <script src="common.js"></script>
+  <script>
+    const subContent = document.getElementById('subContent');
+    const msg = document.getElementById('msg');
+    let students = [], assessments = [];
+    let currentStudent = null, report = null, currentSub = 'att';
+
+    // ---------- Auth ----------
+    document.getElementById('loginBtn').onclick = async () => {
+      try {
+        await api('POST', '/api/teacher/login', {
+          username: document.getElementById('luser').value.trim(),
+          password: document.getElementById('lpass').value,
+        });
+        showStudents();
+      } catch (e) { showMsg(document.getElementById('loginMsg'), e.message); }
+    };
+
+    document.getElementById('lpass').addEventListener('keydown', e => {
+      if (e.key === 'Enter') document.getElementById('loginBtn').click();
+    });
+
+    async function logout() {
+      await api('POST', '/api/logout');
+      location.reload();
+    }
+
+    // ---------- Views ----------
+    function showStudents() {
+      document.getElementById('loginView').style.display = 'none';
+      document.getElementById('studentsView').style.display = 'block';
+      document.getElementById('studentView').style.display = 'none';
+      switchMainTab('list');
+    }
+
+    function switchMainTab(v) {
+      document.querySelectorAll('#studentsView .tabs button').forEach(x =>
+        x.classList.toggle('active', x.dataset.v === v));
+      document.getElementById('viewList').style.display = v === 'list' ? 'block' : 'none';
+      document.getElementById('viewNotes').style.display = v === 'notes' ? 'block' : 'none';
+      if (v === 'list') loadStudentsList();
+      if (v === 'notes') renderNotesView();
+      loadNotesBadge();
+    }
+
+    document.querySelectorAll('#studentsView .tabs button').forEach(b => {
+      b.onclick = () => switchMainTab(b.dataset.v);
+    });
+
+    async function loadNotesBadge() {
+      try {
+        const notes = await api('GET', '/api/teacher/notes');
+        const unread = notes.filter(n => !n.is_read).length;
+        const badge = document.getElementById('notesBadge');
+        badge.textContent = unread;
+        badge.style.display = unread ? 'inline-block' : 'none';
+      } catch (e) {}
+    }
+
+    let allNotesList = [];
+    async function renderNotesView() {
+      const notes = await api('GET', '/api/teacher/notes');
+      allNotesList = notes;
+      document.getElementById('notesBody').innerHTML = notes.length ? `
+        <table>
+          <tr><th>الطالب</th><th>الرقم الجامعي</th><th>الملاحظة</th><th>الرد</th><th>الحالة</th><th>التاريخ</th><th></th></tr>
+          ${notes.map(n => `
+            <tr style="${n.is_read ? 'opacity:.65' : ''}">
+              <td><a href="#" onclick="openStudent(${n.student_id});return false" style="color:#2563eb;font-weight:bold">${esc(n.full_name)}</a></td>
+              <td>${esc(n.uni_number)}</td>
+              <td><div class="note-clamp" onclick="showNotePopup(${n.id})">${esc(n.body)}</div></td>
+              <td>${n.teacher_reply ? `<div class="note-clamp" onclick="showNotePopup(${n.id})">${esc(n.teacher_reply)}</div>` : '<span class="muted">—</span>'}</td>
+              <td>${n.is_read
+                ? '<span class="badge present">مقروءة</span>'
+                : '<span class="badge absent">غير مقروءة</span>'}</td>
+              <td>${fmtDate(n.created_at)}</td>
+              <td style="white-space:nowrap">
+                <button class="small secondary" onclick="replyNote(${n.id})">رد</button>
+                ${n.is_read ? '' : `<button class="small" onclick="markNoteRead(${n.id})">تمت القراءة</button>`}
+                <button class="small danger" onclick="delStudentNote(${n.id})">حذف</button>
+              </td>
+            </tr>`).join('')}
+        </table>` : '<p class="muted">لا توجد ملاحظات بعد</p>';
+    }
+
+    function showNotePopup(id) {
+      const n = allNotesList.find(x => x.id === id) || (report && (report.studentNotes || []).find(x => x.id === id));
+      if (!n) return;
+      openPopup(`
+        <h2 style="margin-bottom:4px">${esc(n.full_name || (currentStudent ? currentStudent.full_name : ''))} ${n.uni_number ? '— ' + esc(n.uni_number) : ''}</h2>
+        <div class="muted" style="margin-bottom:12px">${new Date(n.created_at).toLocaleDateString('ar')} — ${n.is_read ? 'مقروءة' : 'غير مقروءة'}</div>
+        <h2 style="margin-bottom:8px">الملاحظة</h2>
+        <div class="note-cell" style="border:1px solid #eee;border-radius:8px;padding:12px;margin-bottom:12px">${esc(n.body)}</div>
+        <h2 style="margin-bottom:8px">ردك</h2>
+        <div class="note-cell" style="border:1px solid #dbeafe;background:#eff6ff;border-radius:8px;padding:12px">${n.teacher_reply ? esc(n.teacher_reply) : '<span class="muted">لا يوجد رد بعد</span>'}</div>
+      `);
+    }
+
+    async function replyNote(id) {
+      const reply = prompt('اكتب ردك على الملاحظة:');
+      if (reply === null || !reply.trim()) return;
+      try {
+        await api('POST', '/api/teacher/notes/' + id + '/reply', { reply: reply.trim() });
+        if (currentStudent) { await loadStudentData(); renderSub(); }
+        else { renderNotesView(); }
+        loadNotesBadge();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function markNoteRead(id) {
+      await api('POST', '/api/teacher/notes/' + id + '/read');
+      if (currentStudent) { await loadStudentData(); renderSub(); }
+      else { renderNotesView(); }
+      loadNotesBadge();
+    }
+
+    async function delStudentNote(id) {
+      if (!confirm('حذف هذه الملاحظة؟')) return;
+      await api('DELETE', '/api/teacher/notes/' + id);
+      if (currentStudent) {
+        await loadStudentData(); renderSub();
+      } else {
+        renderNotesView();
+      }
+      loadNotesBadge();
+    }
+
+    async function openStudent(id) {
+      currentStudent = students.find(s => s.id === id);
+      document.getElementById('studentsView').style.display = 'none';
+      document.getElementById('studentView').style.display = 'block';
+      document.getElementById('svName').textContent = currentStudent.full_name;
+      document.getElementById('svNum').textContent = 'الرقم الجامعي: ' + currentStudent.uni_number;
+      await loadStudentData();
+      renderSub();
+    }
+
+    function backToStudents() {
+      currentStudent = null;
+      document.getElementById('studentView').style.display = 'none';
+      document.getElementById('studentsView').style.display = 'block';
+      loadStudentsList();
+    }
+
+    document.querySelectorAll('#studentView .tabs button').forEach(b => {
+      b.onclick = () => {
+        document.querySelectorAll('#studentView .tabs button').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+        currentSub = b.dataset.sub;
+        renderSub();
+      };
+    });
+
+    async function loadStudentsList() {
+      students = await api('GET', '/api/teacher/students');
+      document.getElementById('studentsCount').textContent = `قائمة الطلاب (${students.length})`;
+      document.getElementById('studentsTable').innerHTML = `
+        <tr><th>الاسم</th><th>الرقم الجامعي</th><th></th></tr>
+        ${students.map(s => `
+          <tr>
+            <td><a href="#" onclick="openStudent(${s.id});return false" style="color:#2563eb;font-weight:bold">${esc(s.full_name)}</a></td>
+            <td>${esc(s.uni_number)}</td>
+            <td style="white-space:nowrap">
+              <button class="small secondary" onclick="editStudent(${s.id})">تعديل</button>
+              <button class="small danger" onclick="delStudent(${s.id})">حذف</button>
+            </td>
+          </tr>`).join('')}`;
+    }
+
+    async function loadStudentData() {
+      const sid = currentStudent.id;
+      const [rep, asm] = await Promise.all([
+        api('GET', '/api/teacher/report/' + sid),
+        api('GET', '/api/teacher/assessments'),
+      ]);
+      report = rep;
+      assessments = asm;
+    }
+
+    function renderSub() {
+      msg.style.display = 'none';
+      ({ att: renderAtt, tests: renderTests, evals: renderEvals, sn: renderStudentNotes, notes: renderNotes })[currentSub]();
+    }
+
+    // ---------- Attendance sub-tab ----------
+    function renderAtt() {
+      const att = report.attendance;
+      const present = att.filter(a => a.status === 'present').length;
+      const absent = att.filter(a => a.status === 'absent').length;
+      const rate = att.length ? Math.round(present / att.length * 100) : 0;
+      const today = new Date().toISOString().slice(0, 10);
+      const sid = currentStudent.id;
+
+      subContent.innerHTML = `
+        <div class="card">
+          <span class="stat">الحضور: ${present}</span>
+          <span class="stat">الغياب: ${absent}</span>
+          <span class="stat">نسبة الحضور: ${rate}%</span>
+        </div>
+        <div class="card">
+          <h2>تسجيل حضور</h2>
+          <div class="row">
+            <input id="attDate" type="date" value="${today}" style="max-width:200px">
+          </div>
+          <button class="present" onclick="addAttendance(${sid},'present')">حاضر</button>
+          <button class="absent" onclick="addAttendance(${sid},'absent')">غائب</button>
+        </div>
+        <div class="card">
+          <h2>سجل الحضور</h2>
+          <table>
+            <tr><th>التاريخ</th><th>الحالة</th><th></th></tr>
+            ${att.map(a => `
+              <tr>
+                <td>${fmtDate(a.date)}</td>
+                <td><span class="badge ${a.status}">${a.status === 'present' ? 'حاضر' : 'غائب'}</span></td>
+                <td><button class="small danger" onclick="delAttendance(${a.id})">حذف</button></td>
+              </tr>`).join('') || '<tr><td colspan="3" class="muted">لا يوجد سجل بعد</td></tr>'}
+          </table>
+        </div>`;
+    }
+
+    async function addAttendance(sid, status) {
+      try {
+        await api('POST', '/api/teacher/attendance', {
+          student_id: sid, date: document.getElementById('attDate').value,
+          status, note: '',
+        });
+        await loadStudentData(); renderSub();
+      } catch (e) { showMsg(msg, e.message); }
+    }
+
+    async function delAttendance(id) {
+      if (!confirm('حذف هذا السجل؟')) return;
+      await api('DELETE', '/api/teacher/attendance/' + id);
+      await loadStudentData(); renderSub();
+    }
+
+    // ---------- Tests sub-tab ----------
+    function renderTests() {
+      const sid = currentStudent.id;
+      subContent.innerHTML = `
+        <div class="card">
+          <h2>إضافة اختبار</h2>
+          <div class="row">
+            <input id="asTitle" placeholder="العنوان (مثال: المذاكرة الأولى)">
+            <select id="asCat">
+              <option value="quiz">مذاكرة</option>
+              <option value="final">اختبار نهائي</option>
+            </select>
+            <input id="asMax" type="number" placeholder="الدرجة العظمى" value="100">
+            <input id="asDate" type="date">
+            <button onclick="addAssessment()">إضافة</button>
+          </div>
+        </div>
+        ${CAT_ORDER.map(cat => {
+          const list = assessments.filter(a => a.category === cat);
+          if (!list.length) return '';
+          return `<div class="card"><h2>${CAT_LABEL[cat]}</h2>
+            ${list.map(a => {
+              const g = (a._grades || {})[sid];
+              return `<div style="border:1px solid #eee;border-radius:8px;padding:10px;margin-bottom:8px">
+                <b>${esc(a.title)}</b>
+                <span class="muted">| ${fmtDate(a.date)} | من ${a.max_grade}</span>
+                <div class="row" style="margin-top:8px">
+                  <input class="grade-input" id="g_${a.id}" type="number" step="0.5" min="0" max="${a.max_grade}" placeholder="الدرجة" value="${g && g.grade !== null ? g.grade : ''}">
+                  <input id="gc_${a.id}" placeholder="ملاحظة للطالب" value="${g ? esc(g.comment) : ''}">
+                  <button class="small" onclick="saveGrade(${a.id}, ${sid})">حفظ</button>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>`;
+        }).join('') || '<div class="card"><p class="muted">لا يوجد اختبارات بعد — أضف أول اختبار من الأعلى</p></div>'}`;
+    }
+
+    async function addAssessment() {
+      try {
+        await api('POST', '/api/teacher/assessments', {
+          title: document.getElementById('asTitle').value.trim(),
+          category: document.getElementById('asCat').value,
+          max_grade: document.getElementById('asMax').value,
+          date: document.getElementById('asDate').value || null,
+        });
+        await loadStudentData(); renderSub();
+      } catch (e) { showMsg(msg, e.message); }
+    }
+
+    async function saveGrade(aid, sid) {
+      const grade = document.getElementById(`g_${aid}`).value;
+      const comment = document.getElementById(`gc_${aid}`).value;
+      try {
+        await api('POST', '/api/teacher/grades', {
+          assessment_id: aid, student_id: sid,
+          grade: grade === '' ? null : grade, comment,
+        });
+        showMsg(msg, 'تم الحفظ', false);
+        await loadStudentData(); renderSub();
+      } catch (e) { showMsg(msg, e.message); }
+    }
+
+    // ---------- Evaluations sub-tab ----------
+    function renderEvals() {
+      const sid = currentStudent.id;
+      const st = report.evalSettings || { threshold: 6, max: 10 };
+      const evals = report.evals || [];
+      const latest = evals[0];
+      const hasGrade = latest && latest.grade !== null && latest.grade !== undefined;
+      const latestPassed = hasGrade && Number(latest.grade) >= st.threshold;
+
+      subContent.innerHTML = `
+        <div class="card">
+          <h2>إعدادات التقييم</h2>
+          <div class="row">
+            <div>
+              <label>الدرجة العظمى</label>
+              <input id="setMax" type="number" step="0.5" value="${st.max}">
+            </div>
+            <div>
+              <label>حد النجاح (عام لكل الطلاب)</label>
+              <input id="setThreshold" type="number" step="0.5" value="${st.threshold}">
+            </div>
+            <div style="align-self:end">
+              <button onclick="saveEvalSettings()">حفظ الإعدادات</button>
+            </div>
+          </div>
+          <p class="muted">من يساوي الحد أو يتجاوزه تظهر نتيجته باللون الأخضر، ومن دونه باللون الأحمر.</p>
+        </div>
+
+        <div class="card">
+          <h2>تقييم هذا الطالب</h2>
+          ${latest ? `
+            <div style="border:1px solid ${hasGrade ? (latestPassed ? '#16a34a' : '#dc2626') : '#eee'};border-radius:10px;padding:14px;margin-bottom:12px;background:${hasGrade ? (latestPassed ? '#f0fdf4' : '#fef2f2') : '#fafafa'}">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <b>آخر تقييم</b>
+                ${hasGrade ? `<span class="badge ${latestPassed ? 'present' : 'absent'}" style="font-size:1rem;padding:6px 16px">
+                  ${latestPassed ? 'ناجح' : 'تحت الحد'} — ${latest.grade} / ${st.max}
+                </span>` : '<span class="muted">بدون علامة</span>'}
+              </div>
+              <div class="muted" style="margin-top:6px">بتاريخ ${fmtDate(latest.created_at)} | الحد: ${st.threshold}</div>
+              ${hasGrade && !latestPassed ? '<div style="color:#b91c1c;margin-top:4px">في تقصير — لازم تقوي حالك أكثر</div>' : ''}
+            </div>` : '<p class="muted" style="margin-bottom:12px">لا يوجد تقييم بعد</p>'}
+
+          <label>العلامة (من ${st.max})</label>
+          <input id="newEvalGrade" type="number" step="0.5" min="0" max="${st.max}" placeholder="مثال: 7">
+          <button onclick="addStudentEval(${sid})">تسجيل تقييم</button>
+          <p class="muted">كل تقييم تسجله يُضاف إلى سجل الطالب — مناسب للمتابعة كل أسبوع.</p>
+        </div>
+
+        <div class="card">
+          <h2>سجل التقييمات (${evals.length})</h2>
+          <table>
+            <tr><th>التاريخ</th><th>العلامة</th><th>النتيجة</th><th></th></tr>
+            ${evals.map(e => {
+              const passed = e.grade !== null && Number(e.grade) >= st.threshold;
+              return `<tr>
+                <td>${fmtDate(e.created_at)}</td>
+                <td>${e.grade === null ? '—' : e.grade + ' / ' + st.max}</td>
+                <td>${e.grade === null ? '—' : `<span class="badge ${passed ? 'present' : 'absent'}">${passed ? 'ناجح' : 'تحت الحد'}</span>`}</td>
+                <td><button class="small danger" onclick="delStudentEval(${e.id})">حذف</button></td>
+              </tr>`;
+            }).join('') || '<tr><td colspan="4" class="muted">لا يوجد</td></tr>'}
+          </table>
+        </div>`;
+    }
+
+    async function saveEvalSettings() {
+      try {
+        report.evalSettings = await api('POST', '/api/teacher/eval-settings', {
+          max: document.getElementById('setMax').value,
+          threshold: document.getElementById('setThreshold').value,
+        });
+        showMsg(msg, 'تم حفظ الإعدادات', false);
+        renderSub();
+      } catch (e) { showMsg(msg, e.message); }
+    }
+
+    async function addStudentEval(sid) {
+      const grade = document.getElementById('newEvalGrade').value;
+      try {
+        await api('POST', '/api/teacher/student-evals', {
+          student_id: sid,
+          grade: grade === '' ? null : grade,
+        });
+        await loadStudentData(); renderSub();
+      } catch (e) { showMsg(msg, e.message); }
+    }
+
+    async function delStudentEval(id) {
+      if (!confirm('حذف هذا التقييم؟')) return;
+      await api('DELETE', '/api/teacher/student-evals/' + id);
+      await loadStudentData(); renderSub();
+    }
+
+    // ---------- Student's own notes sub-tab ----------
+    function renderStudentNotes() {
+      const notes = report.studentNotes || [];
+      subContent.innerHTML = `
+        <div class="card">
+          <h2>ملاحظات الطالب (${notes.length})</h2>
+          ${notes.length ? notes.map(n => `
+            <div style="padding:10px 0;border-bottom:1px solid #eee;${n.is_read ? 'opacity:.65' : ''}">
+              <div style="display:flex;justify-content:space-between;gap:10px">
+                <div>
+                  <div class="note-clamp" onclick="showNotePopup(${n.id})">${esc(n.body)}</div>
+                  <div class="muted">${new Date(n.created_at).toLocaleDateString('ar')}</div>
+                </div>
+                <div style="white-space:nowrap">
+                  ${n.is_read
+                    ? '<span class="badge present">مقروءة</span>'
+                    : '<span class="badge absent">غير مقروءة</span>'}
+                  <button class="small secondary" onclick="replyNote(${n.id})">رد</button>
+                  ${n.is_read ? '' : `<button class="small" onclick="markNoteRead(${n.id})">تمت القراءة</button>`}
+                  <button class="small danger" onclick="delStudentNote(${n.id})">حذف</button>
+                </div>
+              </div>
+              ${n.teacher_reply ? `<div class="note-clamp" style="margin-top:6px;padding:8px;background:#eff6ff;border-radius:8px;cursor:pointer" onclick="showNotePopup(${n.id})"><b>ردك:</b> ${esc(n.teacher_reply)}</div>` : ''}
+            </div>`).join('') : '<p class="muted">الطالب ما كتب أي ملاحظة بعد</p>'}
+        </div>`;
+    }
+
+    // ---------- Notes sub-tab ----------
+    function renderNotes() {
+      const sid = currentStudent.id;
+      subContent.innerHTML = `
+        <div class="card">
+          <h2>ملاحظات عامة عن الطالب</h2>
+          <div class="row" style="margin-bottom:12px">
+            <input id="newComment" placeholder="اكتب ملاحظة عامة...">
+            <button onclick="addComment(${sid})">إضافة</button>
+          </div>
+          ${report.comments.map(c => `
+            <div style="padding:8px 0;border-bottom:1px solid #eee;display:flex;justify-content:space-between">
+              <div><div>${esc(c.body)}</div><div class="muted">${new Date(c.created_at).toLocaleDateString('ar')}</div></div>
+              <button class="small danger" onclick="delComment(${c.id})">حذف</button>
+            </div>`).join('') || '<p class="muted">لا توجد ملاحظات</p>'}
+        </div>`;
+    }
+
+    async function addComment(sid) {
+      const body = document.getElementById('newComment').value.trim();
+      if (!body) return;
+      await api('POST', '/api/teacher/comments', { student_id: sid, body });
+      await loadStudentData(); renderSub();
+    }
+
+    async function delComment(id) {
+      if (!confirm('حذف الملاحظة؟')) return;
+      await api('DELETE', '/api/teacher/comments/' + id);
+      await loadStudentData(); renderSub();
+    }
+
+    // ---------- Students CRUD ----------
+    async function addStudent() {
+      try {
+        await api('POST', '/api/teacher/students', {
+          full_name: document.getElementById('nsName').value.trim(),
+          uni_number: document.getElementById('nsNum').value.trim(),
+        });
+        loadStudentsList();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function editStudent(id) {
+      const s = students.find(x => x.id === id);
+      const n = prompt('الاسم الثلاثي:', s.full_name);
+      if (n === null) return;
+      const u = prompt('الرقم الجامعي:', s.uni_number);
+      if (u === null) return;
+      try {
+        await api('PUT', '/api/teacher/students/' + id, { full_name: n, uni_number: u });
+        loadStudentsList();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function delStudent(id) {
+      if (!confirm('حذف الطالب وكل بياناته؟')) return;
+      await api('DELETE', '/api/teacher/students/' + id);
+      loadStudentsList();
+    }
+
+    function fmtDate(d) {
+      if (!d) return '—';
+      return new Date(d).toLocaleDateString('ar', { year: 'numeric', month: 'long', day: 'numeric' });
+    }
+
+    // Check existing session on load
+    (async () => {
+      try {
+        await api('GET', '/api/teacher/students');
+        showStudents();
+      } catch (e) { /* show login */ }
+    })();
+  </script>
+</body>
+</html>
