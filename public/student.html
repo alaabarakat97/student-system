@@ -55,7 +55,7 @@
           <h2>سجل الحضور</h2>
           <span class="stat">الحضور: ${present}</span>
           <span class="stat">الغياب: ${absent}</span>
-          <table style="margin-top:12px">
+          <div class="table-scroll" style="margin-top:12px"><table>
             <tr><th>التاريخ</th><th>الحالة</th></tr>
             ${att.length ? att.map(a => `
               <tr>
@@ -63,13 +63,13 @@
                 <td><span class="badge ${a.status}">${a.status === 'present' ? 'حاضر' : 'غائب'}</span></td>
               </tr>`).join('')
             : '<tr><td colspan="2" class="muted">لا يوجد سجل حضور بعد</td></tr>'}
-          </table>
+          </table></div>
         </div>
 
         ${CAT_ORDER.map(cat => groups[cat] ? `
         <div class="card">
           <h2>${CAT_LABEL[cat]}</h2>
-          <table>
+          <div class="table-scroll"><table>
             <tr><th>العنوان</th><th>التاريخ</th><th>الدرجة</th></tr>
             ${groups[cat].map(g => `
               <tr>
@@ -77,7 +77,7 @@
                 <td>${fmtDate(g.date)}</td>
                 <td>${gradeCell(g)}</td>
               </tr>`).join('')}
-          </table>
+          </table></div>
         </div>` : '').join('')}
 
         ${data.evals && data.evals.length ? (() => {
@@ -118,7 +118,7 @@
           <textarea id="myNote" rows="4" placeholder="اكتب ملاحظتك هنا..."></textarea>
           <button onclick="addMyNote()" style="margin-top:4px">إضافة ملاحظة</button>
           ${(data.notes || []).length ? `
-          <table>
+          <div class="table-scroll"><table>
             <tr><th>الملاحظة</th><th>رد الأستاذ</th><th>الحالة</th><th></th></tr>
             ${data.notes.map(n => `
               <tr>
@@ -129,7 +129,7 @@
                   ? `<button class="small danger" onclick="delMyNote(${n.id})">حذف</button>`
                   : (!n.is_read ? '<span class="muted" style="font-size:.8rem">انتهت مهلة الحذف</span>' : '')}</td>
               </tr>`).join('')}
-          </table>` : '<p class="muted">لا توجد ملاحظات بعد</p>'}
+          </table></div>` : '<p class="muted">لا توجد ملاحظات بعد</p>'}
         </div>
       `;
     }

@@ -50,7 +50,7 @@
             <select id="classFilter" onchange="renderStudentsTable()" style="max-width:200px"></select>
             <button class="small danger" style="max-width:120px" onclick="deleteAllStudents()">حذف الكل</button>
           </div>
-          <table id="studentsTable" style="margin-top:10px"></table>
+          <div class="table-scroll" style="margin-top:10px"><table id="studentsTable"></table></div>
         </div>
       </div>
       <div id="viewNotes" style="display:none">
@@ -159,7 +159,7 @@
       const notes = await api('GET', '/api/teacher/notes');
       allNotesList = notes;
       document.getElementById('notesBody').innerHTML = notes.length ? `
-        <table>
+        <div class="table-scroll"><table>
           <tr><th>الطالب</th><th>الرقم الجامعي</th><th>الملاحظة</th><th>الرد</th><th>الحالة</th><th>التاريخ</th><th></th></tr>
           ${notes.map(n => `
             <tr style="${n.is_read ? 'opacity:.65' : ''}">
@@ -177,7 +177,7 @@
                 <button class="small danger" onclick="delStudentNote(${n.id})">حذف</button>
               </td>
             </tr>`).join('')}
-        </table>` : '<p class="muted">لا توجد ملاحظات بعد</p>';
+        </table></div>` : '<p class="muted">لا توجد ملاحظات بعد</p>';
     }
 
     function showNotePopup(id) {
@@ -331,7 +331,7 @@
         </div>
         <div class="card">
           <h2>سجل الحضور</h2>
-          <table>
+          <div class="table-scroll"><table>
             <tr><th>التاريخ</th><th>الحالة</th><th></th></tr>
             ${att.map(a => `
               <tr>
@@ -339,7 +339,7 @@
                 <td><span class="badge ${a.status}">${a.status === 'present' ? 'حاضر' : 'غائب'}</span></td>
                 <td><button class="small danger" onclick="delAttendance(${a.id})">حذف</button></td>
               </tr>`).join('') || '<tr><td colspan="3" class="muted">لا يوجد سجل بعد</td></tr>'}
-          </table>
+          </table></div>
         </div>`;
     }
 
@@ -495,7 +495,7 @@
 
         <div class="card">
           <h2>سجل التقييمات (${evals.length})</h2>
-          <table>
+          <div class="table-scroll"><table>
             <tr><th>التاريخ</th><th>العلامة</th><th>النتيجة</th><th></th></tr>
             ${evals.map(e => {
               const passed = e.grade !== null && Number(e.grade) >= st.threshold;
@@ -506,7 +506,7 @@
                 <td><button class="small danger" onclick="delStudentEval(${e.id})">حذف</button></td>
               </tr>`;
             }).join('') || '<tr><td colspan="4" class="muted">لا يوجد</td></tr>'}
-          </table>
+          </table></div>
         </div>`;
     }
 
@@ -621,7 +621,7 @@
           const list = asm.filter(a => a.category === cat);
           if (!list.length) return '';
           return `<div class="card"><h2>${CAT_LABEL[cat]} (${list.length})</h2>
-            <table>
+            <div class="table-scroll"><table>
               <tr><th>العنوان</th><th>التاريخ</th><th>الدرجة العظمى</th><th>عدد الدرجات المسجلة</th><th></th></tr>
               ${list.map(a => `<tr>
                 <td>${esc(a.title)}</td>
@@ -630,7 +630,7 @@
                 <td>${a.graded}</td>
                 <td><button class="small danger" onclick="delAssessmentGlobal(${a.id})">حذف</button></td>
               </tr>`).join('')}
-            </table>
+            </table></div>
           </div>`;
         }).join('') || '<div class="card"><p class="muted">لا يوجد اختبارات بعد</p></div>'}
 
