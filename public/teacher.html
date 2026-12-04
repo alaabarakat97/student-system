@@ -21,7 +21,10 @@
     <div id="studentsView" style="display:none">
       <div class="topbar">
         <h1>الطلاب</h1>
-        <button class="secondary" onclick="logout()">خروج</button>
+        <div>
+          <span class="stat" id="visitsStat">زيارات: —</span>
+          <button class="secondary" onclick="logout()">خروج</button>
+        </div>
       </div>
       <div class="tabs">
         <button data-v="list" class="active">الطلاب</button>
@@ -115,6 +118,14 @@
       document.getElementById('studentsView').style.display = 'block';
       document.getElementById('studentView').style.display = 'none';
       switchMainTab('list');
+      loadVisitsStat();
+    }
+
+    async function loadVisitsStat() {
+      try {
+        const r = await api('GET', '/api/teacher/visits');
+        document.getElementById('visitsStat').textContent = 'زيارات: ' + r.count;
+      } catch (e) {}
     }
 
     function switchMainTab(v) {

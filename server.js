@@ -11,6 +11,24 @@ const { verifyPassword, randomToken } = require('./auth');
 const app = express();
 app.use(express.json());
 app.use(cookieParser());
+
+async function bumpVisits() {
+  const cur = await q("SELECT value FROM settings WHERE key = 'site_visits'");
+  const v = (cur.length ? parseInt(cur[0].value, 10) || 0 : 0) + 1;
+  await q(
+    "INSERT INTO settings (key, value) VALUES ('site_visits', $1) ON CONFLICT (key) DO UPDATE SET value = $1",
+    [String(v)]
+  );
+  return v;
+}
+
+app.use((req, res, next) => {
+  if (req.method === 'GET' && ['/', '/index.html', '/student.html', '/teacher.html'].includes(req.path)) {
+    bumpVisits().catch(() => {});
+  }
+  next();
+});
+
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: (res, filePath) => {
     if (/\.(html|js|css)$/.test(filePath)) {
@@ -253,6 +271,11 @@ async function getEvalSettings() {
     max: Number(s.eval_max ?? 10),
   };
 }
+
+app.get('/api/teacher/visits', requireTeacher, async (req, res) => {
+  const cur = await q("SELECT value FROM settings WHERE key = 'site_visits'");
+  res.json({ count: cur.length ? parseInt(cur[0].value, 10) || 0 : 0 });
+});
 
 app.get('/api/teacher/eval-settings', requireTeacher, async (req, res) => {
   res.json(await getEvalSettings());
