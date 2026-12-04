@@ -12,8 +12,9 @@ h2 { font-size: 1.2rem; margin: 20px 0 10px; }
   background: #fff; border-radius: 10px; padding: 20px;
   box-shadow: 0 1px 4px rgba(0,0,0,.08); margin-bottom: 16px;
 }
-.table-scroll { overflow-x: auto; }
+.table-scroll { overflow: auto; max-height: 420px; }
 .table-scroll table { min-width: 620px; }
+.table-scroll th { position: sticky; top: 0; z-index: 1; background: #f8fafc; }
 @media (max-width: 700px) {
   .container { padding: 10px; }
   h1 { font-size: 1.3rem; }
