@@ -79,6 +79,48 @@ app.post('/api/teacher/login', async (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- Student join requests ----------
+app.post('/api/student/request', async (req, res) => {
+  const { full_name, uni_number, class_num } = req.body || {};
+  if (!full_name || !uni_number) return res.status(400).json({ error: 'الاسم والرقم الجامعي مطلوبان' });
+  const cls = class_num === '' || class_num === undefined ? null : class_num;
+  const ex = await q('SELECT id FROM students WHERE uni_number = $1', [uni_number]);
+  if (ex.length) return res.status(400).json({ error: 'هذا الرقم مسجل مسبقاً — يمكنك الدخول مباشرة' });
+  const dup = await q("SELECT id FROM student_requests WHERE uni_number = $1 AND status = 'pending'", [uni_number]);
+  if (dup.length) return res.status(400).json({ error: 'يوجد طلب قيد المراجعة لهذا الرقم' });
+  await q('INSERT INTO student_requests (full_name, uni_number, class_num) VALUES ($1,$2,$3)',
+    [full_name, uni_number, cls]);
+  res.json({ ok: true });
+});
+
+app.get('/api/teacher/requests', requireTeacher, async (req, res) => {
+  res.json(await q(
+    "SELECT * FROM student_requests ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC"
+  ));
+});
+
+app.post('/api/teacher/requests/:id/approve', requireTeacher, async (req, res) => {
+  const r = (await q('SELECT * FROM student_requests WHERE id = $1', [req.params.id]))[0];
+  if (!r) return res.status(404).json({ error: 'الطلب غير موجود' });
+  if (r.status !== 'pending') return res.status(400).json({ error: 'تمت معالجة هذا الطلب مسبقاً' });
+  try {
+    await q('INSERT INTO students (full_name, uni_number, class_num) VALUES ($1,$2,$3)',
+      [r.full_name, r.uni_number, r.class_num]);
+  } catch (e) {
+    if (e.code === '23505' || e.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+      return res.status(400).json({ error: 'هذا الرقم مسجل مسبقاً في قائمة الطلاب' });
+    }
+    throw e;
+  }
+  await q("UPDATE student_requests SET status = 'approved' WHERE id = $1", [r.id]);
+  res.json({ ok: true });
+});
+
+app.post('/api/teacher/requests/:id/reject', requireTeacher, async (req, res) => {
+  await q("UPDATE student_requests SET status = 'rejected' WHERE id = $1 AND status = 'pending'", [req.params.id]);
+  res.json({ ok: true });
+});
+
 app.post('/api/student/login', async (req, res) => {
   const uni = String((req.body || {}).uni_number || '').trim();
   const rows = await q('SELECT * FROM students WHERE uni_number = $1', [uni]);

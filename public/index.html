@@ -14,6 +14,17 @@
       <div id="msg" class="msg"></div>
       <input id="uni" type="text" placeholder="الرقم الجامعي" autocomplete="off">
       <button id="btn" style="width:100%">دخول</button>
+      <p class="muted" style="margin-top:12px;text-align:center">
+        <a href="#" id="reqToggle" style="color:#2563eb">رقمي غير مضاف؟ قدّم طلب انضمام</a>
+      </p>
+      <div id="reqForm" style="display:none;border-top:1px solid #eee;padding-top:12px">
+        <h2 style="margin:0 0 8px">طلب انضمام</h2>
+        <input id="rname" placeholder="الاسم الثلاثي">
+        <input id="runi" placeholder="الرقم الجامعي">
+        <input id="rclass" type="number" placeholder="الفئة">
+        <button id="reqBtn" style="width:100%">إرسال الطلب</button>
+        <p class="muted" style="margin-top:8px">سيتم مراجعة طلبك من قبل المعلم</p>
+      </div>
     </div>
   </div>
   <script src="common.js"></script>
@@ -29,6 +40,23 @@
     }
     btn.onclick = login;
     uni.addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+
+    document.getElementById('reqToggle').onclick = e => {
+      e.preventDefault();
+      const f = document.getElementById('reqForm');
+      f.style.display = f.style.display === 'none' ? 'block' : 'none';
+    };
+    document.getElementById('reqBtn').onclick = async () => {
+      try {
+        await api('POST', '/api/student/request', {
+          full_name: document.getElementById('rname').value.trim(),
+          uni_number: document.getElementById('runi').value.trim(),
+          class_num: document.getElementById('rclass').value,
+        });
+        showMsg(msg, 'تم إرسال طلبك بنجاح — سيقوم المعلم بمراجعته', false);
+        document.getElementById('reqForm').style.display = 'none';
+      } catch (e) { showMsg(msg, e.message); }
+    };
     // Already logged in? go straight to dashboard
     api('GET', '/api/student/me').then(() => location.href = '/student.html').catch(() => {});
   </script>

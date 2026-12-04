@@ -119,6 +119,14 @@ const PG_SCHEMA = `
     body TEXT NOT NULL,
     created_at TIMESTAMP DEFAULT NOW()
   );
+  CREATE TABLE IF NOT EXISTS student_requests (
+    id SERIAL PRIMARY KEY,
+    full_name TEXT NOT NULL,
+    uni_number TEXT NOT NULL,
+    class_num INTEGER,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMP DEFAULT NOW()
+  );
   CREATE TABLE IF NOT EXISTS grades (
     id SERIAL PRIMARY KEY,
     assessment_id INTEGER NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
@@ -199,6 +207,14 @@ const SQLITE_SCHEMA = `
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
     body TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS student_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    full_name TEXT NOT NULL,
+    uni_number TEXT NOT NULL,
+    class_num INTEGER,
+    status TEXT NOT NULL DEFAULT 'pending',
     created_at TEXT DEFAULT (datetime('now'))
   );
   CREATE TABLE IF NOT EXISTS grades (

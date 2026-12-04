@@ -30,6 +30,7 @@
         <button data-v="list" class="active">الطلاب</button>
         <button data-v="notes">ملاحظات الطلاب <span id="notesBadge" class="badge absent" style="display:none;margin-right:4px"></span></button>
         <button data-v="assess">الاختبارات والتقييم</button>
+        <button data-v="requests">طلبات الإضافة <span id="reqBadge" class="badge absent" style="display:none;margin-right:4px"></span></button>
       </div>
       <div id="viewList">
         <div class="card">
@@ -61,6 +62,12 @@
       </div>
       <div id="viewAssess" style="display:none">
         <div id="assessBody"></div>
+      </div>
+      <div id="viewRequests" style="display:none">
+        <div class="card">
+          <h2>طلبات إضافة طلاب</h2>
+          <div id="reqBody"></div>
+        </div>
       </div>
     </div>
 
@@ -134,10 +141,13 @@
       document.getElementById('viewList').style.display = v === 'list' ? 'block' : 'none';
       document.getElementById('viewNotes').style.display = v === 'notes' ? 'block' : 'none';
       document.getElementById('viewAssess').style.display = v === 'assess' ? 'block' : 'none';
+      document.getElementById('viewRequests').style.display = v === 'requests' ? 'block' : 'none';
       if (v === 'list') loadStudentsList();
       if (v === 'notes') renderNotesView();
       if (v === 'assess') renderAssessView();
+      if (v === 'requests') renderRequestsView();
       loadNotesBadge();
+      loadReqBadge();
     }
 
     document.querySelectorAll('#studentsView .tabs button').forEach(b => {
@@ -594,6 +604,56 @@
       if (!confirm('حذف الملاحظة؟')) return;
       await api('DELETE', '/api/teacher/comments/' + id);
       await loadStudentData(); renderSub();
+    }
+
+    // ---------- Join requests ----------
+    async function loadReqBadge() {
+      try {
+        const reqs = await api('GET', '/api/teacher/requests');
+        const pending = reqs.filter(r => r.status === 'pending').length;
+        const b = document.getElementById('reqBadge');
+        b.textContent = pending;
+        b.style.display = pending ? 'inline-block' : 'none';
+      } catch (e) {}
+    }
+
+    async function renderRequestsView() {
+      const reqs = await api('GET', '/api/teacher/requests');
+      document.getElementById('reqBody').innerHTML = reqs.length ? `
+        <div class="table-scroll"><table>
+          <tr><th>الاسم</th><th>الرقم الجامعي</th><th>الفئة</th><th>التاريخ</th><th>الحالة</th><th></th></tr>
+          ${reqs.map(r => `
+            <tr>
+              <td>${esc(r.full_name)}</td>
+              <td>${esc(r.uni_number)}</td>
+              <td>${r.class_num ?? '—'}</td>
+              <td>${fmtDate(r.created_at)}</td>
+              <td>${r.status === 'pending' ? '<span class="badge absent">قيد المراجعة</span>'
+                : r.status === 'approved' ? '<span class="badge present">تمت الموافقة</span>'
+                : '<span class="badge quiz">مرفوض</span>'}</td>
+              <td style="white-space:nowrap">
+                ${r.status === 'pending' ? `
+                  <button class="small present" onclick="approveRequest(${r.id})">موافقة</button>
+                  <button class="small danger" onclick="rejectRequest(${r.id})">رفض</button>` : ''}
+              </td>
+            </tr>`).join('')}
+        </table></div>` : '<p class="muted">لا توجد طلبات</p>';
+    }
+
+    async function approveRequest(id) {
+      try {
+        await api('POST', '/api/teacher/requests/' + id + '/approve');
+        renderRequestsView();
+        loadReqBadge();
+        loadStudentsList();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function rejectRequest(id) {
+      if (!confirm('رفض هذا الطلب؟')) return;
+      await api('POST', '/api/teacher/requests/' + id + '/reject');
+      renderRequestsView();
+      loadReqBadge();
     }
 
     // ---------- Global assessments & eval settings ----------
