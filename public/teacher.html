@@ -366,8 +366,13 @@
             ${list.map(a => {
               const g = (a._grades || {})[sid];
               return `<div style="border:1px solid #eee;border-radius:8px;padding:10px;margin-bottom:8px">
-                <b>${esc(a.title)}</b>
-                <span class="muted">| ${fmtDate(a.date)} | من ${a.max_grade}</span>
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <div>
+                    <b>${esc(a.title)}</b>
+                    <span class="muted">| ${fmtDate(a.date)} | من ${a.max_grade}</span>
+                  </div>
+                  <button class="small danger" onclick="delAssessment(${a.id})">حذف الاختبار</button>
+                </div>
                 <div class="row" style="margin-top:8px;align-items:center">
                   <input class="grade-input" id="g_${a.id}" type="number" step="0.5" min="0" max="${a.max_grade}" placeholder="الدرجة" value="${g && g.grade !== null && Number(g.submitted) !== 0 ? g.grade : ''}" ${g && Number(g.submitted) === 0 ? 'disabled' : ''}>
                   <input id="gc_${a.id}" placeholder="ملاحظة للطالب" value="${g ? esc(g.comment) : ''}">
@@ -400,6 +405,12 @@
       btn.classList.toggle('secondary', active);
       gradeInput.disabled = !active;
       if (!active) gradeInput.value = '';
+    }
+
+    async function delAssessment(id) {
+      if (!confirm('حذف هذا الاختبار وكل الدرجات المرتبطة به عند جميع الطلاب؟')) return;
+      await api('DELETE', '/api/teacher/assessments/' + id);
+      await loadStudentData(); renderSub();
     }
 
     async function saveGrade(aid, sid) {
