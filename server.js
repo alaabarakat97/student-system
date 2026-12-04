@@ -1,5 +1,8 @@
 require('dotenv').config();
 const express = require('express');
+const multer = require('multer');
+const XLSX = require('xlsx');
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 const cookieParser = require('cookie-parser');
 const path = require('path');
 const { query: q } = require('./db');
@@ -80,12 +83,68 @@ app.get('/api/teacher/students', requireTeacher, async (req, res) => {
 });
 
 app.post('/api/teacher/students', requireTeacher, async (req, res) => {
-  const { full_name, uni_number } = req.body || {};
+  const { full_name, uni_number, class_num } = req.body || {};
   if (!full_name || !uni_number) return res.status(400).json({ error: 'الاسم والرقم الجامعي مطلوبان' });
   try {
     const rows = await q(
-      'INSERT INTO students (full_name, uni_number) VALUES ($1,$2) RETURNING *',
-      [full_name, uni_number]
+      'INSERT INTO students (full_name, uni_number, class_num) VALUES ($1,$2,$3) RETURNING *',
+      [full_name, uni_number, class_num === '' || class_num === undefined ? null : class_num]);
+    res.json(rows[0]);
+  } catch (e) {
+    if ((e.code === '23505' || e.code === 'SQLITE_CONSTRAINT_UNIQUE')) return res.status(400).json({ error: 'هذا الرقم الجامعي مسجل مسبقاً' });
+    throw e;
+  }
+});
+
+app.post('/api/teacher/students/import', requireTeacher, upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'ارفع ملف Excel أو CSV' });
+    const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+    if (!rows.length) return res.status(400).json({ error: 'الملف فارغ' });
+
+    // Detect header row (Arabic or English: num/name/cat, رقم/اسم/فئة)
+    let startIdx = 0, uniIdx = 0, nameIdx = 1, classIdx = 2;
+    const first = rows[0].map(c => String(c).trim().toLowerCase());
+    const hasHeader = first.some(c => /رقم|اسم|فئة|جامعي|num|name|cat|class/.test(c));
+    if (hasHeader) {
+      uniIdx = first.findIndex(c => /رقم|جامعي|num|^id$/.test(c));
+      nameIdx = first.findIndex(c => /اسم|name/.test(c));
+      classIdx = first.findIndex(c => /فئة|cat|class/.test(c));
+      if (uniIdx < 0 || nameIdx < 0) return res.status(400).json({ error: 'أعمدة الملف لازم تحتوي: الرقم الجامعي والاسم' });
+      startIdx = 1;
+    }
+
+    const existing = new Set((await q('SELECT uni_number FROM students')).map(s => String(s.uni_number)));
+    let added = 0, skipped = 0, invalid = 0;
+
+    for (let i = startIdx; i < rows.length; i++) {
+      const r = rows[i];
+      const uni = String(r[uniIdx] ?? '').trim();
+      const name = String(r[nameIdx] ?? '').trim();
+      const clsRaw = classIdx >= 0 ? String(r[classIdx] ?? '').trim() : '';
+      const cls = clsRaw === '' ? null : parseInt(clsRaw, 10);
+      if (!uni || !name) { if (uni || name) invalid++; continue; }
+      if (existing.has(uni)) { skipped++; continue; }
+      try {
+        await q('INSERT INTO students (full_name, uni_number, class_num) VALUES ($1,$2,$3)', [name, uni, Number.isNaN(cls) ? null : cls]);
+        existing.add(uni);
+        added++;
+      } catch (e) { skipped++; }
+    }
+    res.json({ added, skipped, invalid });
+  } catch (e) {
+    res.status(400).json({ error: 'تعذر قراءة الملف: ' + e.message });
+  }
+});
+
+app.put('/api/teacher/students/:id', requireTeacher, async (req, res) => {
+  const { full_name, uni_number, class_num } = req.body || {};
+  try {
+    const rows = await q(
+      'UPDATE students SET full_name=$1, uni_number=$2, class_num=$3 WHERE id=$4 RETURNING *',
+      [full_name, uni_number, class_num === '' || class_num === undefined ? null : class_num, req.params.id]
     );
     res.json(rows[0]);
   } catch (e) {
@@ -94,18 +153,9 @@ app.post('/api/teacher/students', requireTeacher, async (req, res) => {
   }
 });
 
-app.put('/api/teacher/students/:id', requireTeacher, async (req, res) => {
-  const { full_name, uni_number } = req.body || {};
-  try {
-    const rows = await q(
-      'UPDATE students SET full_name=$1, uni_number=$2 WHERE id=$3 RETURNING *',
-      [full_name, uni_number, req.params.id]
-    );
-    res.json(rows[0]);
-  } catch (e) {
-    if ((e.code === '23505' || e.code === 'SQLITE_CONSTRAINT_UNIQUE')) return res.status(400).json({ error: 'هذا الرقم الجامعي مسجل مسبقاً' });
-    throw e;
-  }
+app.delete('/api/teacher/students/all', requireTeacher, async (req, res) => {
+  await q('DELETE FROM students');
+  res.json({ ok: true });
 });
 
 app.delete('/api/teacher/students/:id', requireTeacher, async (req, res) => {
@@ -151,7 +201,7 @@ app.get('/api/teacher/assessments', requireTeacher, async (req, res) => {
       GROUP BY a.id ORDER BY a.date DESC NULLS LAST, a.id DESC
     `),
     q(`
-      SELECT g.assessment_id, g.student_id, g.grade, g.comment
+      SELECT g.assessment_id, g.student_id, g.grade, g.comment, g.submitted
       FROM grades g
     `),
   ]);
@@ -180,15 +230,16 @@ app.delete('/api/teacher/assessments/:id', requireTeacher, async (req, res) => {
 });
 
 app.post('/api/teacher/grades', requireTeacher, async (req, res) => {
-  const { assessment_id, student_id, grade, comment } = req.body || {};
+  const { assessment_id, student_id, grade, comment, submitted } = req.body || {};
   if (!assessment_id || !student_id) return res.status(400).json({ error: 'بيانات غير صحيحة' });
   const g = grade === '' || grade === null || grade === undefined ? null : Number(grade);
+  const sub = submitted === 0 || submitted === false || submitted === '0' ? 0 : 1;
   const rows = await q(`
-    INSERT INTO grades (assessment_id, student_id, grade, comment) VALUES ($1,$2,$3,$4)
+    INSERT INTO grades (assessment_id, student_id, grade, comment, submitted) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (assessment_id, student_id)
-    DO UPDATE SET grade=$3, comment=$4
+    DO UPDATE SET grade=$3, comment=$4, submitted=$5
     RETURNING *
-  `, [assessment_id, student_id, g, comment || '']);
+  `, [assessment_id, student_id, g, comment || '', sub]);
   res.json(rows[0]);
 });
 
@@ -331,7 +382,7 @@ app.get('/api/student/me', requireStudent, async (req, res) => {
     q('SELECT * FROM attendance WHERE student_id=$1 ORDER BY date DESC', [id]),
     q(`
       SELECT a.id AS assessment_id, a.title, a.category, a.max_grade, a.date,
-             g.grade, g.comment
+             g.grade, g.comment, g.submitted
       FROM assessments a
       LEFT JOIN grades g ON g.assessment_id = a.id AND g.student_id = $1
       ORDER BY a.date DESC NULLS LAST

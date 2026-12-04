@@ -33,12 +33,20 @@
           <div class="row">
             <input id="nsName" placeholder="الاسم الثلاثي">
             <input id="nsNum" placeholder="الرقم الجامعي">
+            <input id="nsClass" type="number" placeholder="الفئة">
             <button onclick="addStudent()">إضافة</button>
+            <button class="secondary" onclick="document.getElementById('importFile').click()">استيراد Excel</button>
           </div>
+          <input type="file" id="importFile" accept=".xlsx,.xls,.csv" style="display:none" onchange="importStudents(this)">
+          <p class="muted">الاستيراد: ملف Excel/CSV بأعمدة الرقم الجامعي، الاسم، الفئة — يتخطى الأرقام المسجلة مسبقاً ويخبرك بعدد المضافين.</p>
         </div>
         <div class="card">
-          <h2 id="studentsCount">قائمة الطلاب</h2>
-          <table id="studentsTable"></table>
+          <div class="row" style="align-items:center">
+            <h2 id="studentsCount" style="margin:0">قائمة الطلاب</h2>
+            <select id="classFilter" onchange="renderStudentsTable()" style="max-width:200px"></select>
+            <button class="small danger" style="max-width:120px" onclick="deleteAllStudents()">حذف الكل</button>
+          </div>
+          <table id="studentsTable" style="margin-top:10px"></table>
         </div>
       </div>
       <div id="viewNotes" style="display:none">
@@ -202,7 +210,7 @@
       document.getElementById('studentsView').style.display = 'none';
       document.getElementById('studentView').style.display = 'block';
       document.getElementById('svName').textContent = currentStudent.full_name;
-      document.getElementById('svNum').textContent = 'الرقم الجامعي: ' + currentStudent.uni_number;
+      document.getElementById('svNum').textContent = 'الرقم الجامعي: ' + currentStudent.uni_number + ' | الفئة: ' + (currentStudent.class_num ?? '—');
       await loadStudentData();
       renderSub();
     }
@@ -226,17 +234,44 @@
     async function loadStudentsList() {
       students = await api('GET', '/api/teacher/students');
       document.getElementById('studentsCount').textContent = `قائمة الطلاب (${students.length})`;
+      const classes = [...new Set(students.map(s => s.class_num).filter(c => c !== null && c !== undefined && c !== ''))]
+        .sort((a, b) => a - b);
+      document.getElementById('classFilter').innerHTML =
+        '<option value="">كل الفئات</option>' +
+        classes.map(c => `<option value="${c}">فئة ${c}</option>`).join('');
+      renderStudentsTable();
+    }
+
+    function renderStudentsTable() {
+      const f = document.getElementById('classFilter').value;
+      const list = f === '' ? students : students.filter(s => String(s.class_num) === f);
       document.getElementById('studentsTable').innerHTML = `
-        <tr><th>الاسم</th><th>الرقم الجامعي</th><th></th></tr>
-        ${students.map(s => `
+        <tr><th>الاسم</th><th>الرقم الجامعي</th><th>الفئة</th><th></th></tr>
+        ${list.map(s => `
           <tr>
             <td><a href="#" onclick="openStudent(${s.id});return false" style="color:#2563eb;font-weight:bold">${esc(s.full_name)}</a></td>
             <td>${esc(s.uni_number)}</td>
+            <td>${s.class_num ?? '—'}</td>
             <td style="white-space:nowrap">
               <button class="small secondary" onclick="editStudent(${s.id})">تعديل</button>
               <button class="small danger" onclick="delStudent(${s.id})">حذف</button>
             </td>
           </tr>`).join('')}`;
+    }
+
+    async function importStudents(input) {
+      if (!input.files.length) return;
+      const fd = new FormData();
+      fd.append('file', input.files[0]);
+      try {
+        const res = await fetch('/api/teacher/students/import', { method: 'POST', body: fd });
+        const r = await res.json();
+        if (!res.ok) { alert(r.error || 'خطأ بالاستيراد'); return; }
+        alert(`تمت العملية:\n✓ أُضيف ${r.added} طالب بنجاح\n✗ تخطّي ${r.skipped} (رقم جامعي مسجل مسبقاً)` +
+              (r.invalid ? `\n! ${r.invalid} سطر ناقص بيانات` : ''));
+        input.value = '';
+        loadStudentsList();
+      } catch (e) { alert('خطأ: ' + e.message); }
     }
 
     async function loadStudentData() {
@@ -333,9 +368,10 @@
               return `<div style="border:1px solid #eee;border-radius:8px;padding:10px;margin-bottom:8px">
                 <b>${esc(a.title)}</b>
                 <span class="muted">| ${fmtDate(a.date)} | من ${a.max_grade}</span>
-                <div class="row" style="margin-top:8px">
-                  <input class="grade-input" id="g_${a.id}" type="number" step="0.5" min="0" max="${a.max_grade}" placeholder="الدرجة" value="${g && g.grade !== null ? g.grade : ''}">
+                <div class="row" style="margin-top:8px;align-items:center">
+                  <input class="grade-input" id="g_${a.id}" type="number" step="0.5" min="0" max="${a.max_grade}" placeholder="الدرجة" value="${g && g.grade !== null && Number(g.submitted) !== 0 ? g.grade : ''}" ${g && Number(g.submitted) === 0 ? 'disabled' : ''}>
                   <input id="gc_${a.id}" placeholder="ملاحظة للطالب" value="${g ? esc(g.comment) : ''}">
+                  <button type="button" class="small ${g && Number(g.submitted) === 0 ? 'absent' : 'secondary'}" id="nsub_${a.id}" onclick="toggleNotSubmitted(${a.id})">لم يقدّم</button>
                   <button class="small" onclick="saveGrade(${a.id}, ${sid})">حفظ</button>
                 </div>
               </div>`;
@@ -356,13 +392,25 @@
       } catch (e) { showMsg(msg, e.message); }
     }
 
+    function toggleNotSubmitted(aid) {
+      const btn = document.getElementById(`nsub_${aid}`);
+      const gradeInput = document.getElementById(`g_${aid}`);
+      const active = btn.classList.contains('absent');
+      btn.classList.toggle('absent', !active);
+      btn.classList.toggle('secondary', active);
+      gradeInput.disabled = !active;
+      if (!active) gradeInput.value = '';
+    }
+
     async function saveGrade(aid, sid) {
       const grade = document.getElementById(`g_${aid}`).value;
       const comment = document.getElementById(`gc_${aid}`).value;
+      const notSubmitted = document.getElementById(`nsub_${aid}`).classList.contains('absent');
       try {
         await api('POST', '/api/teacher/grades', {
           assessment_id: aid, student_id: sid,
-          grade: grade === '' ? null : grade, comment,
+          grade: notSubmitted || grade === '' ? null : grade, comment,
+          submitted: notSubmitted ? 0 : 1,
         });
         showMsg(msg, 'تم الحفظ', false);
         await loadStudentData(); renderSub();
@@ -526,7 +574,11 @@
         await api('POST', '/api/teacher/students', {
           full_name: document.getElementById('nsName').value.trim(),
           uni_number: document.getElementById('nsNum').value.trim(),
+          class_num: document.getElementById('nsClass').value,
         });
+        document.getElementById('nsName').value = '';
+        document.getElementById('nsNum').value = '';
+        document.getElementById('nsClass').value = '';
         loadStudentsList();
       } catch (e) { alert(e.message); }
     }
@@ -537,10 +589,19 @@
       if (n === null) return;
       const u = prompt('الرقم الجامعي:', s.uni_number);
       if (u === null) return;
+      const c = prompt('الفئة:', s.class_num ?? '');
+      if (c === null) return;
       try {
-        await api('PUT', '/api/teacher/students/' + id, { full_name: n, uni_number: u });
+        await api('PUT', '/api/teacher/students/' + id, { full_name: n, uni_number: u, class_num: c });
         loadStudentsList();
       } catch (e) { alert(e.message); }
+    }
+
+    async function deleteAllStudents() {
+      if (!confirm('⚠️ حذف جميع الطلاب وكل بياناتهم (حضور، درجات، ملاحظات)؟ لا يمكن التراجع!')) return;
+      if (!confirm('متأكد 100%؟')) return;
+      await api('DELETE', '/api/teacher/students/all');
+      loadStudentsList();
     }
 
     async function delStudent(id) {

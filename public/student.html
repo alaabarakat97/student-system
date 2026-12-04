@@ -26,6 +26,7 @@
 
     function gradeCell(g) {
       if (!g) return '<span class="muted">لم يُسجَّل بعد</span>';
+      if (Number(g.submitted) === 0) return `<span class="badge absent">لم يقدّم — 0 / ${g.max_grade}</span>`;
       if (g.grade === null) return '<span class="muted">لم يُسجَّل بعد</span>';
       return `<b>${g.grade}</b> / ${g.max_grade}` + (g.comment ? `<div class="muted">${esc(g.comment)}</div>` : '');
     }
@@ -35,7 +36,7 @@
       try { data = await api('GET', '/api/student/me'); }
       catch (e) { location.href = '/'; return; }
 
-      document.getElementById('title').textContent = `مرحباً ${data.student.full_name}`;
+      document.getElementById('title').textContent = `مرحباً ${data.student.full_name} — فئة ${data.student.class_num ?? '—'}`;
       myNotesData = data.notes || [];
 
       // Attendance stats

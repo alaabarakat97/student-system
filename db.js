@@ -69,7 +69,8 @@ const PG_SCHEMA = `
   CREATE TABLE IF NOT EXISTS students (
     id SERIAL PRIMARY KEY,
     uni_number TEXT UNIQUE NOT NULL,
-    full_name TEXT NOT NULL
+    full_name TEXT NOT NULL,
+    class_num INTEGER
   );
   CREATE TABLE IF NOT EXISTS attendance (
     id SERIAL PRIMARY KEY,
@@ -124,6 +125,7 @@ const PG_SCHEMA = `
     student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
     grade NUMERIC(6,2),
     comment TEXT DEFAULT '',
+    submitted INTEGER NOT NULL DEFAULT 1,
     UNIQUE(assessment_id, student_id)
   );
   CREATE TABLE IF NOT EXISTS comments (
@@ -149,7 +151,8 @@ const SQLITE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS students (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     uni_number TEXT UNIQUE NOT NULL,
-    full_name TEXT NOT NULL
+    full_name TEXT NOT NULL,
+    class_num INTEGER
   );
   CREATE TABLE IF NOT EXISTS attendance (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -204,6 +207,7 @@ const SQLITE_SCHEMA = `
     student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
     grade REAL,
     comment TEXT DEFAULT '',
+    submitted INTEGER NOT NULL DEFAULT 1,
     UNIQUE(assessment_id, student_id)
   );
   CREATE TABLE IF NOT EXISTS comments (
@@ -245,6 +249,8 @@ async function init() {
     await pool.query('ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS max_grade NUMERIC(6,2) NOT NULL DEFAULT 10');
     await pool.query(`ALTER TABLE student_notes ADD COLUMN IF NOT EXISTS teacher_reply TEXT DEFAULT ''`);
     await pool.query(`ALTER TABLE student_notes ADD COLUMN IF NOT EXISTS is_read INTEGER DEFAULT 0`);
+    await pool.query(`ALTER TABLE students ADD COLUMN IF NOT EXISTS class_num INTEGER`);
+    await pool.query(`ALTER TABLE grades ADD COLUMN IF NOT EXISTS submitted INTEGER NOT NULL DEFAULT 1`);
   } else {
     await runSqliteSchema();
     const ecols = await tableColumns('evaluations');
@@ -257,6 +263,14 @@ async function init() {
     }
     if (!ncols.includes('is_read')) {
       await rawQuery('ALTER TABLE student_notes ADD COLUMN is_read INTEGER DEFAULT 0');
+    }
+    const scols = await tableColumns('students');
+    if (!scols.includes('class_num')) {
+      await rawQuery('ALTER TABLE students ADD COLUMN class_num INTEGER');
+    }
+    const gcols = await tableColumns('grades');
+    if (!gcols.includes('submitted')) {
+      await rawQuery('ALTER TABLE grades ADD COLUMN submitted INTEGER NOT NULL DEFAULT 1');
     }
   }
 
