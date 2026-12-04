@@ -254,6 +254,10 @@ async function getEvalSettings() {
   };
 }
 
+app.get('/api/teacher/eval-settings', requireTeacher, async (req, res) => {
+  res.json(await getEvalSettings());
+});
+
 app.post('/api/teacher/eval-settings', requireTeacher, async (req, res) => {
   const { threshold, max } = req.body || {};
   for (const [k, v] of [['eval_threshold', threshold], ['eval_max', max]]) {

@@ -26,6 +26,7 @@
       <div class="tabs">
         <button data-v="list" class="active">الطلاب</button>
         <button data-v="notes">ملاحظات الطلاب <span id="notesBadge" class="badge absent" style="display:none;margin-right:4px"></span></button>
+        <button data-v="assess">الاختبارات والتقييم</button>
       </div>
       <div id="viewList">
         <div class="card">
@@ -54,6 +55,9 @@
           <h2>ملاحظات الطلاب</h2>
           <div id="notesBody"></div>
         </div>
+      </div>
+      <div id="viewAssess" style="display:none">
+        <div id="assessBody"></div>
       </div>
     </div>
 
@@ -118,8 +122,10 @@
         x.classList.toggle('active', x.dataset.v === v));
       document.getElementById('viewList').style.display = v === 'list' ? 'block' : 'none';
       document.getElementById('viewNotes').style.display = v === 'notes' ? 'block' : 'none';
+      document.getElementById('viewAssess').style.display = v === 'assess' ? 'block' : 'none';
       if (v === 'list') loadStudentsList();
       if (v === 'notes') renderNotesView();
+      if (v === 'assess') renderAssessView();
       loadNotesBadge();
     }
 
@@ -577,6 +583,90 @@
       if (!confirm('حذف الملاحظة؟')) return;
       await api('DELETE', '/api/teacher/comments/' + id);
       await loadStudentData(); renderSub();
+    }
+
+    // ---------- Global assessments & eval settings ----------
+    async function renderAssessView() {
+      const [asm, st] = await Promise.all([
+        api('GET', '/api/teacher/assessments'),
+        api('GET', '/api/teacher/eval-settings'),
+      ]);
+      assessments = asm;
+      document.getElementById('assessBody').innerHTML = `
+        <div class="card">
+          <h2>إضافة اختبار (يظهر لجميع الطلاب)</h2>
+          <div class="row">
+            <input id="asTitle" placeholder="العنوان (مثال: المذاكرة الأولى)">
+            <select id="asCat">
+              <option value="quiz">مذاكرة</option>
+              <option value="final">اختبار نهائي</option>
+            </select>
+            <input id="asMax" type="number" placeholder="الدرجة العظمى" value="100">
+            <input id="asDate" type="date">
+            <button onclick="addAssessmentGlobal()">إضافة</button>
+          </div>
+        </div>
+        ${CAT_ORDER.map(cat => {
+          const list = asm.filter(a => a.category === cat);
+          if (!list.length) return '';
+          return `<div class="card"><h2>${CAT_LABEL[cat]} (${list.length})</h2>
+            <table>
+              <tr><th>العنوان</th><th>التاريخ</th><th>الدرجة العظمى</th><th>عدد الدرجات المسجلة</th><th></th></tr>
+              ${list.map(a => `<tr>
+                <td>${esc(a.title)}</td>
+                <td>${fmtDate(a.date)}</td>
+                <td>${a.max_grade}</td>
+                <td>${a.graded}</td>
+                <td><button class="small danger" onclick="delAssessmentGlobal(${a.id})">حذف</button></td>
+              </tr>`).join('')}
+            </table>
+          </div>`;
+        }).join('') || '<div class="card"><p class="muted">لا يوجد اختبارات بعد</p></div>'}
+
+        <div class="card">
+          <h2>إعدادات التقييم (عامة)</h2>
+          <div class="row">
+            <div>
+              <label>الدرجة العظمى</label>
+              <input id="gsetMax" type="number" step="0.5" value="${st.max}">
+            </div>
+            <div>
+              <label>حد النجاح</label>
+              <input id="gsetThreshold" type="number" step="0.5" value="${st.threshold}">
+            </div>
+            <div style="align-self:end">
+              <button onclick="saveGlobalEvalSettings()">حفظ</button>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    async function addAssessmentGlobal() {
+      try {
+        await api('POST', '/api/teacher/assessments', {
+          title: document.getElementById('asTitle').value.trim(),
+          category: document.getElementById('asCat').value,
+          max_grade: document.getElementById('asMax').value,
+          date: document.getElementById('asDate').value || null,
+        });
+        renderAssessView();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function delAssessmentGlobal(id) {
+      if (!confirm('حذف هذا الاختبار وكل الدرجات المرتبطة به عند جميع الطلاب؟')) return;
+      await api('DELETE', '/api/teacher/assessments/' + id);
+      renderAssessView();
+    }
+
+    async function saveGlobalEvalSettings() {
+      try {
+        await api('POST', '/api/teacher/eval-settings', {
+          max: document.getElementById('gsetMax').value,
+          threshold: document.getElementById('gsetThreshold').value,
+        });
+        alert('تم حفظ الإعدادات');
+      } catch (e) { alert(e.message); }
     }
 
     // ---------- Students CRUD ----------
