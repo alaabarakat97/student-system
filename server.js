@@ -91,9 +91,19 @@ app.post('/api/student/request', async (req, res) => {
     const dup = await q("SELECT id FROM student_requests WHERE uni_number = $1 AND status = 'pending'", [uni]);
     if (dup.length) return res.status(400).json({ error: 'يوجد طلب قيد المراجعة لهذا الرقم' });
   }
-  await q('INSERT INTO student_requests (full_name, uni_number, class_num) VALUES ($1,$2,$3)',
-    [full_name, uni, cls]);
-  res.json({ ok: true });
+  const token = randomToken();
+  const rows = await q(
+    'INSERT INTO student_requests (full_name, uni_number, class_num, token) VALUES ($1,$2,$3,$4) RETURNING id',
+    [full_name, uni, cls, token]);
+  res.json({ ok: true, id: rows[0].id, token });
+});
+
+app.get('/api/student/request-status', async (req, res) => {
+  const token = req.query.token;
+  if (!token) return res.status(400).json({ error: 'missing token' });
+  const r = (await q('SELECT status, uni_number FROM student_requests WHERE token = $1', [token]))[0];
+  if (!r) return res.status(404).json({ error: 'not found' });
+  res.json(r);
 });
 
 app.get('/api/teacher/requests', requireTeacher, async (req, res) => {
@@ -121,7 +131,7 @@ app.post('/api/teacher/requests/:id/approve', requireTeacher, async (req, res) =
     }
     throw e;
   }
-  await q("UPDATE student_requests SET status = 'approved' WHERE id = $1", [r.id]);
+  await q("UPDATE student_requests SET status = 'approved', uni_number = $2 WHERE id = $1", [r.id, uni]);
   res.json({ ok: true, uni_number: uni });
 });
 

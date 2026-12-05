@@ -125,6 +125,7 @@ const PG_SCHEMA = `
     uni_number TEXT NOT NULL,
     class_num INTEGER,
     status TEXT NOT NULL DEFAULT 'pending',
+    token TEXT,
     created_at TIMESTAMP DEFAULT NOW()
   );
   CREATE TABLE IF NOT EXISTS grades (
@@ -215,6 +216,7 @@ const SQLITE_SCHEMA = `
     uni_number TEXT NOT NULL,
     class_num INTEGER,
     status TEXT NOT NULL DEFAULT 'pending',
+    token TEXT,
     created_at TEXT DEFAULT (datetime('now'))
   );
   CREATE TABLE IF NOT EXISTS grades (
@@ -267,6 +269,7 @@ async function init() {
     await pool.query(`ALTER TABLE student_notes ADD COLUMN IF NOT EXISTS is_read INTEGER DEFAULT 0`);
     await pool.query(`ALTER TABLE students ADD COLUMN IF NOT EXISTS class_num INTEGER`);
     await pool.query(`ALTER TABLE grades ADD COLUMN IF NOT EXISTS submitted INTEGER NOT NULL DEFAULT 1`);
+    await pool.query(`ALTER TABLE student_requests ADD COLUMN IF NOT EXISTS token TEXT`);
   } else {
     await runSqliteSchema();
     const ecols = await tableColumns('evaluations');
@@ -287,6 +290,10 @@ async function init() {
     const gcols = await tableColumns('grades');
     if (!gcols.includes('submitted')) {
       await rawQuery('ALTER TABLE grades ADD COLUMN submitted INTEGER NOT NULL DEFAULT 1');
+    }
+    const rcols = await tableColumns('student_requests');
+    if (!rcols.includes('token')) {
+      await rawQuery('ALTER TABLE student_requests ADD COLUMN token TEXT');
     }
   }
 

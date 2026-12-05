@@ -50,6 +50,28 @@
     if (savedUni) {
       uni.value = savedUni;
       login();
+    } else {
+      checkJoinRequest();
+    }
+
+    async function checkJoinRequest() {
+      const token = localStorage.getItem('studentReqToken');
+      if (!token) return;
+      try {
+        const r = await api('GET', '/api/student/request-status?token=' + encodeURIComponent(token));
+        if (r.status === 'approved' && r.uni_number) {
+          localStorage.removeItem('studentReqToken');
+          localStorage.setItem('studentUni', r.uni_number);
+          uni.value = r.uni_number;
+          showMsg(msg, 'تمت الموافقة على طلبك! جاري تسجيل دخولك برقمك الجديد...', false);
+          login();
+        } else if (r.status === 'rejected') {
+          localStorage.removeItem('studentReqToken');
+          showMsg(msg, 'تم رفض طلب الانضمام — تواصل مع المعلم', true);
+        } else {
+          showMsg(msg, 'طلب الانضمام قيد المراجعة — سيصلك رقمك هنا تلقائياً عند الموافقة', false);
+        }
+      } catch (e) { /* ignore */ }
     }
 
     document.getElementById('reqToggle').onclick = e => {
@@ -63,12 +85,13 @@
     };
     document.getElementById('reqBtn').onclick = async () => {
       try {
-        await api('POST', '/api/student/request', {
+        const r = await api('POST', '/api/student/request', {
           full_name: document.getElementById('rname').value.trim(),
           uni_number: document.getElementById('rNoUni').checked ? '' : document.getElementById('runi').value.trim(),
           class_num: document.getElementById('rclass').value,
         });
-        showMsg(msg, 'تم إرسال طلبك بنجاح — سيقوم المعلم بمراجعته', false);
+        if (r.token) localStorage.setItem('studentReqToken', r.token);
+        showMsg(msg, 'تم إرسال طلبك بنجاح — سيصلك رقمك على هذه الصفحة تلقائياً بعد موافقة المعلم', false);
         document.getElementById('reqForm').style.display = 'none';
       } catch (e) { showMsg(msg, e.message); }
     };
