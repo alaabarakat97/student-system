@@ -122,7 +122,7 @@ app.post('/api/teacher/requests/:id/approve', requireTeacher, async (req, res) =
     throw e;
   }
   await q("UPDATE student_requests SET status = 'approved' WHERE id = $1", [r.id]);
-  res.json({ ok: true });
+  res.json({ ok: true, uni_number: uni });
 });
 
 app.post('/api/teacher/requests/:id/reject', requireTeacher, async (req, res) => {

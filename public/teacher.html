@@ -694,7 +694,10 @@
 
     async function approveRequest(id) {
       try {
-        await api('POST', '/api/teacher/requests/' + id + '/approve');
+        const r = await api('POST', '/api/teacher/requests/' + id + '/approve');
+        if (r.uni_number && r.uni_number.startsWith('temp_')) {
+          alert('تمت الموافقة!\nرقم الطالب المؤقت: ' + r.uni_number + '\nانسخه وأرسله للطالب ليدخل على الموقع');
+        }
         renderRequestsView();
         loadReqBadge();
         loadStudentsList();
