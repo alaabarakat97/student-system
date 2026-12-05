@@ -299,7 +299,7 @@ app.get('/api/teacher/attendance/template', requireTeacher, async (req, res) => 
   if (req.query.from && req.query.to) {
     const d1 = new Date(req.query.from), d2 = new Date(req.query.to);
     if (!isNaN(d1) && !isNaN(d2) && d1 <= d2) {
-      for (let d = new Date(d1); d <= d2 && dates.length < 60; d.setDate(d.getDate() + 1)) {
+      for (let d = new Date(d1); d <= d2 && dates.length < 30; d.setDate(d.getDate() + 7)) {
         dates.push(d.toISOString().slice(0, 10));
       }
     }
