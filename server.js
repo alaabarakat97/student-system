@@ -273,11 +273,41 @@ app.delete('/api/teacher/attendance/:id', requireTeacher, async (req, res) => {
   res.json({ ok: true });
 });
 
+const normDateVal = v => {
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === 'number' && v > 20000) {
+    const d = XLSX.SSF.parse_date_code(v);
+    if (d) return `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}`;
+  }
+  const s = String(v ?? '').trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  return null;
+};
+const normStatusVal = v => {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (['نعم', 'true', '1', 'yes', 'y', 'حاضر', 'present', 'p'].includes(s)) return 'present';
+  if (['لا', 'false', '0', 'no', 'n', 'غائب', 'absent', 'a'].includes(s)) return 'absent';
+  return null;
+};
+
 app.get('/api/teacher/attendance/template', requireTeacher, async (req, res) => {
   const students = await q('SELECT full_name, uni_number FROM students ORDER BY full_name');
+  let dates = [];
+  if (req.query.from && req.query.to) {
+    const d1 = new Date(req.query.from), d2 = new Date(req.query.to);
+    if (!isNaN(d1) && !isNaN(d2) && d1 <= d2) {
+      for (let d = new Date(d1); d <= d2 && dates.length < 60; d.setDate(d.getDate() + 1)) {
+        dates.push(d.toISOString().slice(0, 10));
+      }
+    }
+  }
+  const header = ['الرقم الجامعي', 'الاسم', ...dates];
   const ws = XLSX.utils.aoa_to_sheet([
-    ['الرقم الجامعي', 'الاسم', 'التاريخ', 'الحضور'],
-    ...students.map(s => [s.uni_number, s.full_name, '', '']),
+    header,
+    ...students.map(s => [s.uni_number, s.full_name, ...dates.map(() => '')]),
   ]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'الحضور');
@@ -294,58 +324,71 @@ app.post('/api/teacher/attendance/import', requireTeacher, upload.single('file')
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
     if (!rows.length) return res.status(400).json({ error: 'الملف فارغ' });
 
-    const first = rows[0].map(c => String(c).trim().toLowerCase());
-    let start = 0, uniI = 0, dateI = 2, stI = 3;
+    const students = await q('SELECT id, uni_number FROM students');
+    const map = new Map(students.map(s => [String(s.uni_number), s.id]));
+    const upsert = (sid, date, status) => q(
+      `INSERT INTO attendance (student_id, date, status, note) VALUES ($1,$2,$3,'')
+       ON CONFLICT (student_id, date) DO UPDATE SET status=$3`,
+      [sid, date, status]
+    );
+
+    let added = 0, skipped = 0, invalid = 0;
+    const errs = [];
+    const bad = (msg) => { if (errs.length < 5) errs.push(msg); };
+
+    // Format A: header row, columns = dates (template format)
+    const headerRaw = rows[0];
+    const uniI = headerRaw.findIndex(c => /رقم|uni|num|^id$/i.test(String(c).trim()));
+    const dateCols = [];
+    headerRaw.forEach((c, j) => {
+      if (j === uniI) return;
+      const d = normDateVal(c);
+      if (d) dateCols.push({ j, date: d });
+    });
+    if (uniI >= 0 && dateCols.length) {
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i];
+        const uni = String(r[uniI] ?? '').trim();
+        if (!uni) continue;
+        const sid = map.get(uni);
+        if (!sid) { skipped++; bad(`سطر ${i + 1}: الرقم ${uni} غير موجود`); continue; }
+        let rowAdded = 0;
+        for (const { j, date } of dateCols) {
+          const cell = r[j];
+          if (cell === '' || cell === null || cell === undefined) continue;
+          const status = normStatusVal(cell);
+          if (!status) { invalid++; bad(`سطر ${i + 1}، عمود ${date}: قيمة غير صحيحة "${cell}"`); continue; }
+          await upsert(sid, date, status);
+          added++; rowAdded++;
+        }
+        if (!rowAdded && !invalid) skipped++;
+      }
+      return res.json({ added, skipped, invalid, errors: errs });
+    }
+
+    // Format B: uni, date, status columns
+    const first = headerRaw.map(c => String(c).trim().toLowerCase());
+    let start = 0, uI = 0, dI = 2, sI = 3;
     const hasHeader = first.some(c => /رقم|اسم|تاريخ|حضور|غياب|uni|name|date|status|present|absent/.test(c));
     if (hasHeader) {
-      uniI = first.findIndex(c => /رقم|uni|num|^id$/.test(c));
-      dateI = first.findIndex(c => /تاريخ|date/.test(c));
-      stI = first.findIndex(c => /حضور|حالة|status|present|absent/.test(c));
-      if (uniI < 0 || dateI < 0 || stI < 0) {
+      uI = first.findIndex(c => /رقم|uni|num|^id$/.test(c));
+      dI = first.findIndex(c => /تاريخ|date/.test(c));
+      sI = first.findIndex(c => /حضور|حالة|status|present|absent/.test(c));
+      if (uI < 0 || dI < 0 || sI < 0) {
         return res.status(400).json({ error: 'الأعمدة المطلوبة: الرقم الجامعي، التاريخ، الحضور' });
       }
       start = 1;
     }
-
-    const students = await q('SELECT id, uni_number FROM students');
-    const map = new Map(students.map(s => [String(s.uni_number), s.id]));
-
-    const normDate = v => {
-      if (v instanceof Date) return v.toISOString().slice(0, 10);
-      if (typeof v === 'number' && v > 20000) {
-        const d = XLSX.SSF.parse_date_code(v);
-        if (d) return `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}`;
-      }
-      const s = String(v).trim();
-      let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-      if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-      m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
-      if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-      return null;
-    };
-    const normStatus = v => {
-      const s = String(v).trim().toLowerCase();
-      if (['نعم', 'true', '1', 'yes', 'y', 'حاضر', 'present', 'p'].includes(s)) return 'present';
-      if (['لا', 'false', '0', 'no', 'n', 'غائب', 'absent', 'a'].includes(s)) return 'absent';
-      return null;
-    };
-
-    let added = 0, skipped = 0, invalid = 0;
-    const errs = [];
     for (let i = start; i < rows.length; i++) {
       const r = rows[i];
-      const uni = String(r[uniI] ?? '').trim();
-      if (!uni && !String(r[dateI] ?? '').trim() && !String(r[stI] ?? '').trim()) continue;
+      const uni = String(r[uI] ?? '').trim();
+      if (!uni && !String(r[dI] ?? '').trim() && !String(r[sI] ?? '').trim()) continue;
       const sid = map.get(uni);
-      const date = normDate(r[dateI]);
-      const status = normStatus(r[stI]);
-      if (!sid) { skipped++; if (errs.length < 5) errs.push(`سطر ${i + 1}: الرقم ${uni} غير موجود`); continue; }
-      if (!date || !status) { invalid++; if (errs.length < 5) errs.push(`سطر ${i + 1}: تاريخ أو حالة غير صحيحة`); continue; }
-      await q(
-        `INSERT INTO attendance (student_id, date, status, note) VALUES ($1,$2,$3,'')
-         ON CONFLICT (student_id, date) DO UPDATE SET status=$3`,
-        [sid, date, status]
-      );
+      const date = normDateVal(r[dI]);
+      const status = normStatusVal(r[sI]);
+      if (!sid) { skipped++; bad(`سطر ${i + 1}: الرقم ${uni} غير موجود`); continue; }
+      if (!date || !status) { invalid++; bad(`سطر ${i + 1}: تاريخ أو حالة غير صحيحة`); continue; }
+      await upsert(sid, date, status);
       added++;
     }
     res.json({ added, skipped, invalid, errors: errs });

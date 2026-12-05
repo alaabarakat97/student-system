@@ -29,6 +29,7 @@
       <div class="tabs">
         <button data-v="list" class="active">الطلاب</button>
         <button data-v="notes">ملاحظات الطلاب <span id="notesBadge" class="badge absent" style="display:none;margin-right:4px"></span></button>
+        <button data-v="attend">الحضور</button>
         <button data-v="assess">الاختبارات والتقييم</button>
         <button data-v="requests">طلبات الإضافة <span id="reqBadge" class="badge absent" style="display:none;margin-right:4px"></span></button>
       </div>
@@ -58,6 +59,27 @@
         <div class="card">
           <h2>ملاحظات الطلاب</h2>
           <div id="notesBody"></div>
+        </div>
+      </div>
+      <div id="viewAttend" style="display:none">
+        <div class="card">
+          <h2>الحضور الجماعي (Excel)</h2>
+          <p class="muted">حدّد فترة التواريخ، نزّل التمبلت (فيه كل الطلاب والأعمدة = التواريخ)، عبّيه بنعم/لا، وارفعه.</p>
+          <div class="row">
+            <div>
+              <label>من تاريخ</label>
+              <input id="attFrom" type="date">
+            </div>
+            <div>
+              <label>إلى تاريخ</label>
+              <input id="attTo" type="date">
+            </div>
+          </div>
+          <div class="row">
+            <button class="secondary" onclick="downloadAttTemplate()">تنزيل التمبلت</button>
+            <button class="secondary" onclick="document.getElementById('attFile').click()">رفع ملف الحضور</button>
+          </div>
+          <input type="file" id="attFile" accept=".xlsx,.xls,.csv" style="display:none" onchange="importAttendanceGlobal(this)">
         </div>
       </div>
       <div id="viewAssess" style="display:none">
@@ -142,6 +164,7 @@
       document.getElementById('viewNotes').style.display = v === 'notes' ? 'block' : 'none';
       document.getElementById('viewAssess').style.display = v === 'assess' ? 'block' : 'none';
       document.getElementById('viewRequests').style.display = v === 'requests' ? 'block' : 'none';
+      document.getElementById('viewAttend').style.display = v === 'attend' ? 'block' : 'none';
       if (v === 'list') loadStudentsList();
       if (v === 'notes') renderNotesView();
       if (v === 'assess') renderAssessView();
@@ -339,12 +362,6 @@
           </div>
           <button class="present" onclick="addAttendance(${sid},'present')">حاضر</button>
           <button class="absent" onclick="addAttendance(${sid},'absent')">غائب</button>
-          <div style="margin-top:12px;border-top:1px solid #eee;padding-top:12px">
-            <p class="muted" style="margin-bottom:8px">رفع حضور جماعي من Excel (لكل الطلاب):</p>
-            <button class="secondary" onclick="location.href='/api/teacher/attendance/template'">تنزيل التمبلت</button>
-            <button class="secondary" onclick="document.getElementById('attFile').click()">رفع ملف الحضور</button>
-            <input type="file" id="attFile" accept=".xlsx,.xls,.csv" style="display:none" onchange="importAttendance(this)">
-          </div>
         </div>
         <div class="card">
           <h2>سجل الحضور</h2>
@@ -370,7 +387,15 @@
       } catch (e) { showMsg(msg, e.message); }
     }
 
-    async function importAttendance(input) {
+    function downloadAttTemplate() {
+      const from = document.getElementById('attFrom').value;
+      const to = document.getElementById('attTo').value;
+      if (!from || !to) { alert('حدّد تاريخ البداية والنهاية أولاً'); return; }
+      if (from > to) { alert('تاريخ البداية لازم يكون قبل النهاية'); return; }
+      location.href = `/api/teacher/attendance/template?from=${from}&to=${to}`;
+    }
+
+    async function importAttendanceGlobal(input) {
       if (!input.files.length) return;
       const fd = new FormData();
       fd.append('file', input.files[0]);
@@ -378,11 +403,10 @@
         const res = await fetch('/api/teacher/attendance/import', { method: 'POST', body: fd });
         const r = await res.json();
         if (!res.ok) { alert(r.error || 'خطأ بالاستيراد'); return; }
-        alert(`تمت العملية:\n✓ سُجّل حضور ${r.added} طالب\n✗ تخطّي ${r.skipped} (رقم غير موجود)` +
-              (r.invalid ? `\n! ${r.invalid} سطر بيانات ناقصة` : '') +
+        alert(`تمت العملية:\n✓ سُجّل حضور ${r.added} طالب-يوم\n✗ تخطّي ${r.skipped} (رقم غير موجود أو سطر فارغ)` +
+              (r.invalid ? `\n! ${r.invalid} قيمة غير صحيحة` : '') +
               (r.errors && r.errors.length ? '\n' + r.errors.join('\n') : ''));
         input.value = '';
-        await loadStudentData(); renderSub();
       } catch (e) { alert('خطأ: ' + e.message); }
     }
 
