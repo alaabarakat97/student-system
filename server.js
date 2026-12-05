@@ -222,6 +222,18 @@ app.put('/api/teacher/students/:id', requireTeacher, async (req, res) => {
   }
 });
 
+app.post('/api/teacher/students/:id/temp-number', requireTeacher, async (req, res) => {
+  const s = (await q('SELECT * FROM students WHERE id = $1', [req.params.id]))[0];
+  if (!s) return res.status(404).json({ error: 'الطالب غير موجود' });
+  let uni;
+  do {
+    uni = 'temp_' + Math.floor(100000 + Math.random() * 900000);
+  } while (uni === s.uni_number ||
+    (await q('SELECT id FROM students WHERE uni_number = $1', [uni])).length);
+  await q('UPDATE students SET uni_number = $1 WHERE id = $2', [uni, s.id]);
+  res.json({ uni_number: uni });
+});
+
 app.delete('/api/teacher/students/all', requireTeacher, async (req, res) => {
   await q('DELETE FROM students');
   res.json({ ok: true });
