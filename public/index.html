@@ -38,11 +38,19 @@
     async function login() {
       try {
         await api('POST', '/api/student/login', { uni_number: uni.value.trim() });
+        localStorage.setItem('studentUni', uni.value.trim());
         location.href = '/student.html';
       } catch (e) { showMsg(msg, e.message); }
     }
     btn.onclick = login;
     uni.addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+
+    // Remember last used number (incl. temp_ numbers) and auto-login
+    const savedUni = localStorage.getItem('studentUni');
+    if (savedUni) {
+      uni.value = savedUni;
+      login();
+    }
 
     document.getElementById('reqToggle').onclick = e => {
       e.preventDefault();

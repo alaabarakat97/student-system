@@ -171,6 +171,7 @@
 
     async function logout() {
       await api('POST', '/api/logout');
+      localStorage.removeItem('studentUni');
       location.href = '/';
     }
 
