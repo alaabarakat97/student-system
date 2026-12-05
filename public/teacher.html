@@ -338,6 +338,12 @@
           </div>
           <button class="present" onclick="addAttendance(${sid},'present')">حاضر</button>
           <button class="absent" onclick="addAttendance(${sid},'absent')">غائب</button>
+          <div style="margin-top:12px;border-top:1px solid #eee;padding-top:12px">
+            <p class="muted" style="margin-bottom:8px">رفع حضور جماعي من Excel (لكل الطلاب):</p>
+            <button class="secondary" onclick="location.href='/api/teacher/attendance/template'">تنزيل التمبلت</button>
+            <button class="secondary" onclick="document.getElementById('attFile').click()">رفع ملف الحضور</button>
+            <input type="file" id="attFile" accept=".xlsx,.xls,.csv" style="display:none" onchange="importAttendance(this)">
+          </div>
         </div>
         <div class="card">
           <h2>سجل الحضور</h2>
@@ -361,6 +367,22 @@
         });
         await loadStudentData(); renderSub();
       } catch (e) { showMsg(msg, e.message); }
+    }
+
+    async function importAttendance(input) {
+      if (!input.files.length) return;
+      const fd = new FormData();
+      fd.append('file', input.files[0]);
+      try {
+        const res = await fetch('/api/teacher/attendance/import', { method: 'POST', body: fd });
+        const r = await res.json();
+        if (!res.ok) { alert(r.error || 'خطأ بالاستيراد'); return; }
+        alert(`تمت العملية:\n✓ سُجّل حضور ${r.added} طالب\n✗ تخطّي ${r.skipped} (رقم غير موجود)` +
+              (r.invalid ? `\n! ${r.invalid} سطر بيانات ناقصة` : '') +
+              (r.errors && r.errors.length ? '\n' + r.errors.join('\n') : ''));
+        input.value = '';
+        await loadStudentData(); renderSub();
+      } catch (e) { alert('خطأ: ' + e.message); }
     }
 
     async function delAttendance(id) {

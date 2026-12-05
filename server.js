@@ -252,6 +252,87 @@ app.delete('/api/teacher/attendance/:id', requireTeacher, async (req, res) => {
   res.json({ ok: true });
 });
 
+app.get('/api/teacher/attendance/template', requireTeacher, async (req, res) => {
+  const students = await q('SELECT full_name, uni_number FROM students ORDER BY full_name');
+  const ws = XLSX.utils.aoa_to_sheet([
+    ['الرقم الجامعي', 'الاسم', 'التاريخ', 'الحضور'],
+    ...students.map(s => [s.uni_number, s.full_name, '', '']),
+  ]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'الحضور');
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="attendance_template.xlsx"');
+  res.send(buf);
+});
+
+app.post('/api/teacher/attendance/import', requireTeacher, upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'ارفع ملف Excel أو CSV' });
+    const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+    if (!rows.length) return res.status(400).json({ error: 'الملف فارغ' });
+
+    const first = rows[0].map(c => String(c).trim().toLowerCase());
+    let start = 0, uniI = 0, dateI = 2, stI = 3;
+    const hasHeader = first.some(c => /رقم|اسم|تاريخ|حضور|غياب|uni|name|date|status|present|absent/.test(c));
+    if (hasHeader) {
+      uniI = first.findIndex(c => /رقم|uni|num|^id$/.test(c));
+      dateI = first.findIndex(c => /تاريخ|date/.test(c));
+      stI = first.findIndex(c => /حضور|حالة|status|present|absent/.test(c));
+      if (uniI < 0 || dateI < 0 || stI < 0) {
+        return res.status(400).json({ error: 'الأعمدة المطلوبة: الرقم الجامعي، التاريخ، الحضور' });
+      }
+      start = 1;
+    }
+
+    const students = await q('SELECT id, uni_number FROM students');
+    const map = new Map(students.map(s => [String(s.uni_number), s.id]));
+
+    const normDate = v => {
+      if (v instanceof Date) return v.toISOString().slice(0, 10);
+      if (typeof v === 'number' && v > 20000) {
+        const d = XLSX.SSF.parse_date_code(v);
+        if (d) return `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}`;
+      }
+      const s = String(v).trim();
+      let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+      m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
+      if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      return null;
+    };
+    const normStatus = v => {
+      const s = String(v).trim().toLowerCase();
+      if (['نعم', 'true', '1', 'yes', 'y', 'حاضر', 'present', 'p'].includes(s)) return 'present';
+      if (['لا', 'false', '0', 'no', 'n', 'غائب', 'absent', 'a'].includes(s)) return 'absent';
+      return null;
+    };
+
+    let added = 0, skipped = 0, invalid = 0;
+    const errs = [];
+    for (let i = start; i < rows.length; i++) {
+      const r = rows[i];
+      const uni = String(r[uniI] ?? '').trim();
+      if (!uni && !String(r[dateI] ?? '').trim() && !String(r[stI] ?? '').trim()) continue;
+      const sid = map.get(uni);
+      const date = normDate(r[dateI]);
+      const status = normStatus(r[stI]);
+      if (!sid) { skipped++; if (errs.length < 5) errs.push(`سطر ${i + 1}: الرقم ${uni} غير موجود`); continue; }
+      if (!date || !status) { invalid++; if (errs.length < 5) errs.push(`سطر ${i + 1}: تاريخ أو حالة غير صحيحة`); continue; }
+      await q(
+        `INSERT INTO attendance (student_id, date, status, note) VALUES ($1,$2,$3,'')
+         ON CONFLICT (student_id, date) DO UPDATE SET status=$3`,
+        [sid, date, status]
+      );
+      added++;
+    }
+    res.json({ added, skipped, invalid, errors: errs });
+  } catch (e) {
+    res.status(400).json({ error: 'تعذر قراءة الملف: ' + e.message });
+  }
+});
+
 // ---------- Teacher: assessments & grades ----------
 app.get('/api/teacher/assessments', requireTeacher, async (req, res) => {
   const [a, g] = await Promise.all([
