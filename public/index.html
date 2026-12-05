@@ -20,6 +20,9 @@
       <div id="reqForm" style="display:none;border-top:1px solid #eee;padding-top:12px">
         <h2 style="margin:0 0 8px">طلب انضمام</h2>
         <input id="rname" placeholder="الاسم الثلاثي">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:normal;margin:0 0 8px">
+          <input type="checkbox" id="rNoUni" style="width:auto"> لا أملك رقم جامعي
+        </label>
         <input id="runi" placeholder="الرقم الجامعي">
         <input id="rclass" type="number" placeholder="الفئة">
         <button id="reqBtn" style="width:100%">إرسال الطلب</button>
@@ -46,11 +49,15 @@
       const f = document.getElementById('reqForm');
       f.style.display = f.style.display === 'none' ? 'block' : 'none';
     };
+    document.getElementById('rNoUni').onchange = e => {
+      document.getElementById('runi').disabled = e.target.checked;
+      if (e.target.checked) document.getElementById('runi').value = '';
+    };
     document.getElementById('reqBtn').onclick = async () => {
       try {
         await api('POST', '/api/student/request', {
           full_name: document.getElementById('rname').value.trim(),
-          uni_number: document.getElementById('runi').value.trim(),
+          uni_number: document.getElementById('rNoUni').checked ? '' : document.getElementById('runi').value.trim(),
           class_num: document.getElementById('rclass').value,
         });
         showMsg(msg, 'تم إرسال طلبك بنجاح — سيقوم المعلم بمراجعته', false);

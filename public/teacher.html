@@ -647,7 +647,7 @@
           ${reqs.map(r => `
             <tr>
               <td>${esc(r.full_name)}</td>
-              <td>${esc(r.uni_number)}</td>
+              <td>${r.uni_number ? esc(r.uni_number) : '<span class="muted">بدون رقم</span>'}</td>
               <td>${r.class_num ?? '—'}</td>
               <td>${fmtDate(r.created_at)}</td>
               <td>${r.status === 'pending' ? '<span class="badge absent">قيد المراجعة</span>'

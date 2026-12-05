@@ -82,14 +82,17 @@ app.post('/api/teacher/login', async (req, res) => {
 // ---------- Student join requests ----------
 app.post('/api/student/request', async (req, res) => {
   const { full_name, uni_number, class_num } = req.body || {};
-  if (!full_name || !uni_number) return res.status(400).json({ error: 'الاسم والرقم الجامعي مطلوبان' });
+  if (!full_name) return res.status(400).json({ error: 'الاسم الثلاثي مطلوب' });
+  const uni = (uni_number || '').trim();
   const cls = class_num === '' || class_num === undefined ? null : class_num;
-  const ex = await q('SELECT id FROM students WHERE uni_number = $1', [uni_number]);
-  if (ex.length) return res.status(400).json({ error: 'هذا الرقم مسجل مسبقاً — يمكنك الدخول مباشرة' });
-  const dup = await q("SELECT id FROM student_requests WHERE uni_number = $1 AND status = 'pending'", [uni_number]);
-  if (dup.length) return res.status(400).json({ error: 'يوجد طلب قيد المراجعة لهذا الرقم' });
+  if (uni) {
+    const ex = await q('SELECT id FROM students WHERE uni_number = $1', [uni]);
+    if (ex.length) return res.status(400).json({ error: 'هذا الرقم مسجل مسبقاً — يمكنك الدخول مباشرة' });
+    const dup = await q("SELECT id FROM student_requests WHERE uni_number = $1 AND status = 'pending'", [uni]);
+    if (dup.length) return res.status(400).json({ error: 'يوجد طلب قيد المراجعة لهذا الرقم' });
+  }
   await q('INSERT INTO student_requests (full_name, uni_number, class_num) VALUES ($1,$2,$3)',
-    [full_name, uni_number, cls]);
+    [full_name, uni, cls]);
   res.json({ ok: true });
 });
 
@@ -103,9 +106,15 @@ app.post('/api/teacher/requests/:id/approve', requireTeacher, async (req, res) =
   const r = (await q('SELECT * FROM student_requests WHERE id = $1', [req.params.id]))[0];
   if (!r) return res.status(404).json({ error: 'الطلب غير موجود' });
   if (r.status !== 'pending') return res.status(400).json({ error: 'تمت معالجة هذا الطلب مسبقاً' });
+  let uni = r.uni_number;
+  if (!uni) {
+    do {
+      uni = 'temp_' + Math.floor(100000 + Math.random() * 900000);
+    } while ((await q('SELECT id FROM students WHERE uni_number = $1', [uni])).length);
+  }
   try {
     await q('INSERT INTO students (full_name, uni_number, class_num) VALUES ($1,$2,$3)',
-      [r.full_name, r.uni_number, r.class_num]);
+      [r.full_name, uni, r.class_num]);
   } catch (e) {
     if (e.code === '23505' || e.code === 'SQLITE_CONSTRAINT_UNIQUE') {
       return res.status(400).json({ error: 'هذا الرقم مسجل مسبقاً في قائمة الطلاب' });
