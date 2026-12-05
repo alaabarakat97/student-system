@@ -50,6 +50,7 @@
           <div class="row" style="align-items:center">
             <h2 id="studentsCount" style="margin:0">قائمة الطلاب</h2>
             <select id="classFilter" onchange="renderStudentsTable()" style="max-width:200px"></select>
+            <input id="stuSearch" placeholder="بحث بالاسم..." oninput="renderStudentsTable()" style="max-width:200px;margin-bottom:0">
             <button class="small danger" style="max-width:120px" onclick="deleteAllStudents()">حذف الكل</button>
           </div>
           <div class="table-scroll" style="margin-top:10px"><table id="studentsTable"></table></div>
@@ -294,7 +295,11 @@
 
     function renderStudentsTable() {
       const f = document.getElementById('classFilter').value;
-      const list = f === '' ? students : students.filter(s => String(s.class_num) === f);
+      const q = (document.getElementById('stuSearch').value || '').trim();
+      const list = students.filter(s =>
+        (f === '' || String(s.class_num) === f) &&
+        (q === '' || s.full_name.includes(q))
+      );
       document.getElementById('studentsTable').innerHTML = `
         <tr><th>الاسم</th><th>الرقم الجامعي</th><th>الفئة</th><th></th></tr>
         ${list.map(s => `
